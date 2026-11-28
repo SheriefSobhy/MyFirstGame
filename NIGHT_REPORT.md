@@ -1,5 +1,42 @@
 # Night report: overnight-polish
 
+**Download (debug APK, 133 MB):** https://github.com/SheriefSobhy/MyFirstGame/releases/download/overnight-polish/DeadPerimeter.apk
+
+## Summary
+
+**Done (all 6):** smoothness, player character, weapon materials, graphics, HUD, dropped weapons.
+**Skipped:** nothing from the list. Within task 1 I added no new LODs or occlusion culling: on PC the draw calls are already low (80-220), so there was little to gain.
+**Reverted:** nothing.
+
+**Not verified: nothing has run on a phone.** The Mobile renderer that Android uses was checked on this PC (maps render, TPP test 108/0), but phone frame rate, memory, touch feel and the phone-only High setting are untested.
+
+**Tests (final code):** all 15 scripts pass, 1815 checks, 0 failures (tps 108, weapons 225, soldiers 205, missions 447, new drops 16, and the other ten).
+**APK size:** 133.3 MB, +8.4 MB over the starting build (budget +20 MB).
+**Git:** everything is on branch `overnight-polish` and pushed. `main` is untouched; no web publish.
+
+### Test these first on the phone
+1. **FPS** in Combat and Zombies on your usual setting, Town especially, then TPP. Compare with your last numbers (Yard TPP was about 37 fps).
+2. **Stutters:** whether the first waves and new enemy types still hitch.
+3. **Dropped guns (Combat):** whether walking over bodies swaps your gun when you don't want it to. This is the choice I'm least sure about.
+4. **HUD:** whether the bottom-centre weapon panel gets in the way of your thumbs, and the grenade count and thin crosshair are readable.
+5. **Brightness:** shaded corners in the Yard, the dark parts of the Warehouse, and Town's new look.
+6. **TPP aiming:** the new sleeves, and the backpack and landing in motion.
+7. **High quality:** it now renders at 80% resolution on phones; say if it looks too soft.
+
+### Choices I made that you might change
+- Dropped guns swap automatically on walk-over (no new button), and soldiers now carry AK, SMG or Assault Rifle so there is something to swap to.
+- Desert and gold skins leave the AK's wooden furniture reddish.
+- The pistol's first-person gloves keep their plain green sleeve; only the other sleeves got the new camo.
+
+### Housekeeping
+- `BagFree.rar` in the project root is a copy of `art_source/backpack/BagFree.rar` (identical). I did not commit or delete it.
+- `builds/night/t3/` holds outdated screenshots; a safety check blocked clearing it, so delete it if you like.
+- I fixed one stale test (`test_mobile`, broken since the AK start loadout) and the map-picture tool (it put your gun in the pictures).
+- The release tag has the same name as the branch. If git calls `overnight-polish` ambiguous, use `refs/heads/overnight-polish`.
+- Downloaded CC0 source textures are in `art_source/ambientcg/` (git-ignored).
+
+---
+
 Screenshots are under `builds/night/` (git-ignored, on this PC only).
 
 ## Task 1: Smoothness
@@ -121,3 +158,10 @@ Before and after are the same on PC (within noise). What I found: draw calls are
 ## Follow-up: map pictures
 
 The map-selection and loading-screen pictures still showed the old hazy look, so I re-rendered them with `tools/make_thumbnails.gd`. I also fixed that tool: it was putting the player's gun in the pictures. Compare `builds/night/final/thumbs.png` (top old, bottom new).
+
+## Final checks
+
+- **Performance on the finished build (PC, yard unless noted)** (`builds/night/perf_final.txt`): enemy spawns 1-5 ms, first shot 1 ms. Steady frame time Low about 3 ms, Medium 3.3-3.8 ms, High 6.2-6.5 ms, essentially the same as the start, with the new textures, grime, HUD and arms.
+- **Switch to third person:** 32-36 ms (was 29-35 ms); the new arm swap adds a few ms, once.
+- One 346 ms frame appeared at the first Combat soldier spawn in one run; it did not come back in three more runs (5.6-6.5 ms). A similar one-off (412 ms) was in the starting build's numbers, so I take it to be this PC.
+- **Mobile renderer:** `builds/night/mobile/compare.png` (top old grading, bottom new). It looks brighter than the PC (Compatibility) screenshots above; this is closer to what the phone shows.
