@@ -117,3 +117,7 @@ Before and after are the same on PC (within noise). What I found: draw calls are
 **Size / perf:** no new assets; one small gun model and ring per drop.
 **Follow-up commit:** carried and dropped gun models are now kept loaded (my first version re-read them per spawn, bringing back a hitch), and two guns lying together now cause only one swap.
 **Tests:** `tools/test_drops.gd` 16/0; soldiers 205/0, missions 447/0, enemies 89/0, weapons 225/0.
+
+## Follow-up: map pictures
+
+The map-selection and loading-screen pictures still showed the old hazy look, so I re-rendered them with `tools/make_thumbnails.gd`. I also fixed that tool: it was putting the player's gun in the pictures. Compare `builds/night/final/thumbs.png` (top old, bottom new).

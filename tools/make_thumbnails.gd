@@ -45,7 +45,13 @@ func _run() -> void:
 			var view: Array = VIEWS.get(m.id, [0.0, 0.0])
 			player.rotation.y += deg_to_rad(view[0])
 			player.get_node("Head").rotation.x = deg_to_rad(view[1])
-		for i in 90:
+		for i in 30:
+			await process_frame
+		# No gun in the picture: stop the player first, or it shows its view model
+		# again on the next frame.
+		player.process_mode = Node.PROCESS_MODE_DISABLED
+		player.get_node("Head/Camera3D/ViewModel").visible = false
+		for i in 60:
 			await process_frame
 		var img := root.get_texture().get_image()
 		img.resize(SIZE.x, SIZE.y, Image.INTERPOLATE_LANCZOS)
