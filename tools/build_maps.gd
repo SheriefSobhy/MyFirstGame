@@ -382,7 +382,10 @@ func _build_town() -> Node3D:
 
 	var m_asphalt := _surface("res://materials/concrete_floor.tres", "town_asphalt", {
 		"tint": Color(0.42, 0.42, 0.45), "macro_tint": Color(0.7, 0.7, 0.75), "macro_strength": 0.25,
-		"edge_dirt_start": 21.5, "edge_dirt_end": 23.0, "uv_scale": 0.3})
+		"edge_dirt_start": 21.5, "edge_dirt_end": 23.0, "uv_scale": 0.3,
+		"albedo_tex": preload("res://assets/textures/asphalt_cracked/asphalt_cracked_diff_1k.jpg"),
+		"normal_tex": preload("res://assets/textures/asphalt_cracked/asphalt_cracked_nor_gl_1k.jpg"),
+		"roughness_tex": preload("res://assets/textures/asphalt_cracked/asphalt_cracked_rough_1k.jpg")})
 	var m_pavement := _surface("res://materials/concrete_wall.tres", "town_pavement", {
 		"tint": Color(0.95, 0.9, 0.85), "uv_scale": 0.35, "dirt_strength": 0.0})
 

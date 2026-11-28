@@ -67,3 +67,16 @@ Before and after are the same on PC (within noise). What I found: draw calls are
 **Check:** under desert and gold the AK's wooden furniture stays reddish (the tint multiplies the wood grain). If you want the whole gun repainted, say so.
 **Left behind:** `builds/night/t3/` holds outdated screenshots from this task. A safety check blocked my attempt to clear that folder, so I left it; delete it whenever you like.
 **Tests:** weapons 225/0, progression 127/0, training 92/0, enemies 89/0.
+
+## Task 4: Graphics
+
+**Changed**
+- Grading (`atmosphere_config.gd`): much less haze and bloom, a bit more contrast. Yard fog density 0.0085 -> 0.0038; town 0.024 -> 0.0105 with weaker bloom and lamp shafts; warehouse only slightly lifted (it already had contrast).
+- Floors: the soft concrete texture is replaced by ambientCG `Concrete040` (yard, warehouse, training) and `Asphalt026C` (town road, now visibly cracked). Brightness matched to the old texture, so lightmaps and tints still fit without re-baking.
+- Extra floor grime (stains, cracks, oil) placed at runtime, Medium and High only, three draw calls at most. No map rebuild or lightmap bake.
+
+**Screenshots:** `builds/night/before/grid_maps.png` vs `t4_final_grid.png` (High: yard, town, warehouse rows); Low: `before/grid_low.png` vs `t4_low_grid.png`. Full size in `before/maps/` and `t4_final/`.
+**Perf (PC):** all views still hold the 60 fps cap; draw calls 57-182, 34k-227k triangles per view set. Grime adds some alpha overdraw on Medium.
+**Size:** about +1 MB of imported textures (two new sets, one removed).
+**Check:** the look is a taste call. Judge town on the phone first, as it changed most. Combat soldiers' sight range is unchanged, but with less fog you can now see farther than before.
+**Tests:** maps 102/0, game_loop 61/0, training 92/0.

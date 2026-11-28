@@ -462,6 +462,8 @@ FBX 6.1 that Blender can't; bones lose the `mixamorig_` prefix) ->
   the probes. Lightmaps: yard 2.9 MB, town 1.0, warehouse 0.75 (EXR, stored
   uncompressed by `rebake.bat`). After level changes: `build_maps.gd -- --only
   town` (or warehouse), then `rebake.bat town` (or warehouse / yard).
+- **Floor grime** (atmosphere.gd, `grime` in the config, Medium up): stains,
+  cracks and oil placed at runtime on flat floor (seeded per map), one mesh each.
 - **Mood** (`atmosphere_config.gd` -> `atmosphere.gd`, applied at runtime so a
   map rebuild never loses it): per-map tonemap + adjustments + 1D colour curve
   + glow, fog, CPU dust around the camera, additive light shaft cylinders

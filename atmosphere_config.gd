@@ -27,17 +27,19 @@ const TONE_ACES := 3
 const TONE_AGX := 4
 
 const MAPS := {
-	# Hazy, dusty afternoon: soft contrast, warm lifted shadows, golden haze.
+	# Dusty afternoon: warm highlights, cool shadows, a light golden haze.
 	"yard": {
 		"grade": {
 			"tonemap": TONE_ACES, "white": 6.0, "exposure": 1.0,
-			"brightness": 1.0, "contrast": 0.97, "saturation": 0.95,
-			"shadows": Color(0.05, 0.045, 0.05), "mids": Color(0.5, 0.49, 0.47), "highs": Color(1.0, 0.96, 0.88),
-			"glow_intensity": 0.55, "glow_bloom": 0.1, "glow_threshold": 1.0,
+			"brightness": 1.02, "contrast": 1.03, "saturation": 1.08,
+			"shadows": Color(0.055, 0.06, 0.078), "mids": Color(0.5, 0.49, 0.47), "highs": Color(1.0, 0.95, 0.87),
+			"glow_intensity": 0.5, "glow_bloom": 0.04, "glow_threshold": 1.05,
 		},
-		"fog": {"color": Color(0.9, 0.78, 0.62), "density": 0.0085, "sky_affect": 0.12, "sun_scatter": 0.45},
+		"fog": {"color": Color(0.76, 0.66, 0.54), "density": 0.0038, "sky_affect": 0.06, "sun_scatter": 0.18},
 		"dust": {"color": Color(1.0, 0.86, 0.62, 0.5), "amount": 110, "size": 0.035, "box": Vector3(18, 7, 18), "lifetime": 10.0},
 		"shafts": [],
+		# Extra floor grime (atmosphere.gd, Medium up): where (x, z, width, depth) and how many.
+		"grime": {"area": Rect2(-12, -23, 40, 35), "stains": 34, "cracks": 20, "oil": 10},
 		"probes": [{"pos": Vector3(0, 2.5, 0), "size": Vector3(26, 8, 26), "interior": false},
 			# The expansion: the storage depot (inside), the back lot.
 			{"pos": Vector3(20.25, 3.5, -3.25), "size": Vector3(15, 7, 19.5), "interior": true},
@@ -46,24 +48,25 @@ const MAPS := {
 			{"name": "WorkLamp", "pos": Vector3(4.0, 2.7, 11.2), "color": Color(1.0, 0.74, 0.44), "energy": 1.8, "range": 7.0, "strong": true},
 		],
 	},
-	# Cold, foggy evening: desaturated blue-grey, thick cold fog, warm lamps pop.
+	# Cold, misty evening: blue-grey, a thin cold fog, warm lamps pop.
 	"town": {
 		"grade": {
-			"tonemap": TONE_ACES, "white": 5.0, "exposure": 1.25,
-			"brightness": 1.05, "contrast": 1.06, "saturation": 0.8,
-			"shadows": Color(0.02, 0.035, 0.08), "mids": Color(0.49, 0.5, 0.52), "highs": Color(0.94, 0.98, 1.0),
-			"glow_intensity": 0.9, "glow_bloom": 0.14, "glow_threshold": 0.85,
+			"tonemap": TONE_ACES, "white": 5.0, "exposure": 1.22,
+			"brightness": 1.04, "contrast": 1.05, "saturation": 0.92,
+			"shadows": Color(0.04, 0.058, 0.1), "mids": Color(0.5, 0.515, 0.54), "highs": Color(0.95, 0.98, 1.0),
+			"glow_intensity": 0.7, "glow_bloom": 0.04, "glow_threshold": 1.05,
 		},
-		"fog": {"color": Color(0.4, 0.47, 0.58), "density": 0.024, "sky_affect": 0.5, "sun_scatter": 0.25},
+		"fog": {"color": Color(0.3, 0.36, 0.47), "density": 0.0105, "sky_affect": 0.28, "sun_scatter": 0.07},
 		"dust": {"color": Color(0.8, 0.86, 1.0, 0.3), "amount": 90, "size": 0.03, "box": Vector3(18, 6, 18), "lifetime": 10.0},
+		"grime": {"area": Rect2(-21, -21, 42, 42), "stains": 44, "cracks": 34, "oil": 16},
 		"shafts": [
-			{"kind": "cone", "pos": Vector3(5.3, 4.55, 5.3), "len": 4.5, "r0": 0.2, "r1": 2.0, "color": Color(1.0, 0.72, 0.42), "intensity": 0.22},
-			{"kind": "cone", "pos": Vector3(-5.3, 4.55, 5.3), "len": 4.5, "r0": 0.2, "r1": 2.0, "color": Color(1.0, 0.72, 0.42), "intensity": 0.22},
-			{"kind": "cone", "pos": Vector3(5.3, 4.55, -5.3), "len": 4.5, "r0": 0.2, "r1": 2.0, "color": Color(1.0, 0.72, 0.42), "intensity": 0.22},
-			{"kind": "cone", "pos": Vector3(-5.3, 4.55, -5.3), "len": 4.5, "r0": 0.2, "r1": 2.0, "color": Color(1.0, 0.72, 0.42), "intensity": 0.22},
-			{"kind": "cone", "pos": Vector3(15.0, 4.55, -5.3), "len": 4.5, "r0": 0.2, "r1": 2.0, "color": Color(1.0, 0.72, 0.42), "intensity": 0.18},
-			{"kind": "cone", "pos": Vector3(-15.0, 4.55, 5.3), "len": 4.5, "r0": 0.2, "r1": 2.0, "color": Color(1.0, 0.72, 0.42), "intensity": 0.18},
-			{"kind": "beam", "pos": Vector3(-20.0, 3.5, 1.6), "dir": "sun", "len": 22.0, "r0": 1.4, "r1": 2.0, "color": Color(1.0, 0.7, 0.5), "intensity": 0.12},
+			{"kind": "cone", "pos": Vector3(5.3, 4.55, 5.3), "len": 4.5, "r0": 0.2, "r1": 2.0, "color": Color(1.0, 0.72, 0.42), "intensity": 0.15},
+			{"kind": "cone", "pos": Vector3(-5.3, 4.55, 5.3), "len": 4.5, "r0": 0.2, "r1": 2.0, "color": Color(1.0, 0.72, 0.42), "intensity": 0.15},
+			{"kind": "cone", "pos": Vector3(5.3, 4.55, -5.3), "len": 4.5, "r0": 0.2, "r1": 2.0, "color": Color(1.0, 0.72, 0.42), "intensity": 0.15},
+			{"kind": "cone", "pos": Vector3(-5.3, 4.55, -5.3), "len": 4.5, "r0": 0.2, "r1": 2.0, "color": Color(1.0, 0.72, 0.42), "intensity": 0.15},
+			{"kind": "cone", "pos": Vector3(15.0, 4.55, -5.3), "len": 4.5, "r0": 0.2, "r1": 2.0, "color": Color(1.0, 0.72, 0.42), "intensity": 0.12},
+			{"kind": "cone", "pos": Vector3(-15.0, 4.55, 5.3), "len": 4.5, "r0": 0.2, "r1": 2.0, "color": Color(1.0, 0.72, 0.42), "intensity": 0.12},
+			{"kind": "beam", "pos": Vector3(-20.0, 3.5, 1.6), "dir": "sun", "len": 22.0, "r0": 1.4, "r1": 2.0, "color": Color(1.0, 0.7, 0.5), "intensity": 0.05},
 		],
 		"probes": [{"pos": Vector3(0, 3.0, 0), "size": Vector3(48, 10, 48), "interior": false}],
 		"flicker": [
@@ -79,12 +82,13 @@ const MAPS := {
 	"warehouse": {
 		"grade": {
 			"tonemap": TONE_FILMIC, "white": 4.0, "exposure": 1.0,
-			"brightness": 1.06, "contrast": 1.1, "saturation": 1.0,
+			"brightness": 1.1, "contrast": 1.12, "saturation": 1.06,
 			"shadows": Color(0.015, 0.035, 0.07), "mids": Color(0.5, 0.5, 0.5), "highs": Color(1.0, 0.94, 0.84),
 			"glow_intensity": 0.9, "glow_bloom": 0.14, "glow_threshold": 0.9,
 		},
-		"fog": {"color": Color(0.07, 0.08, 0.12), "density": 0.02, "sky_affect": 0.5, "sun_scatter": 0.0},
+		"fog": {"color": Color(0.06, 0.07, 0.11), "density": 0.014, "sky_affect": 0.5, "sun_scatter": 0.0},
 		"dust": {"color": Color(1.0, 0.86, 0.62, 0.35), "amount": 100, "size": 0.03, "box": Vector3(16, 6, 16), "lifetime": 10.0},
+		"grime": {"area": Rect2(-15, -12, 36, 24), "stains": 30, "cracks": 18, "oil": 18},
 		"shafts": [
 			# Under the ceiling lights.
 			{"kind": "cone", "pos": Vector3(-12.0, 6.0, 0.0), "len": 6.0, "r0": 0.25, "r1": 3.0, "color": Color(1.0, 0.82, 0.55), "intensity": 0.15},

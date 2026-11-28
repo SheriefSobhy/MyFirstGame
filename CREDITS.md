@@ -15,7 +15,6 @@ All at 1K resolution: albedo (`_diff`), normal (`_nor_gl`) and roughness (`_roug
 | Asset | Used for | Source |
 | --- | --- | --- |
 | Lonely Road Afternoon (Pure Sky) HDRI | Sky and ambient light | https://polyhaven.com/a/lonely_road_afternoon_puresky |
-| Concrete Floor Worn 001 | Yard floor | https://polyhaven.com/a/concrete_floor_worn_001 |
 | Factory Brick | Perimeter walls, warehouse A | https://polyhaven.com/a/factory_brick |
 | Concrete Wall 008 | Warehouse B, ramp, barriers | https://polyhaven.com/a/concrete_wall_008 |
 | Rusty Corrugated Iron | Shipping containers | https://polyhaven.com/a/rusty_corrugated_iron |
@@ -78,6 +77,13 @@ metal/rough. The rifle, AK and SMG models come without textures (flat material
 colours): `tools/blender/gun_bake.py` unwraps them and bakes colour,
 metal/roughness and normal maps (CC0 textures below).
 
+### Floor textures: ambientCG (CC0, https://ambientcg.com)
+
+[Concrete040](https://ambientcg.com/view?id=Concrete040) (yard, warehouse and
+training floors) and [Asphalt026C](https://ambientcg.com/view?id=Asphalt026C)
+(town road). The colour maps were darkened / brightened to the brightness of
+the texture they replaced, and some maps downsized to 512 px.
+
 ### Gun surface textures: ambientCG (CC0, https://ambientcg.com)
 
 Baked into the Assault Rifle, AK Rifle and SMG textures by
@@ -129,7 +135,7 @@ It merges these models into a few vertex-coloured meshes (in `level/generated/to
 | `kenney/sedan`, `suv`, `van`, `police`, `truck`, `taxi`, `hatchbackSports` | Town cars, and the truck in the warehouse yard | Kenney, Car Kit (license in `kenney/carkit_License.txt`) | https://kenney.nl/assets/car-kit |
 
 Both maps also reuse assets listed elsewhere on this page:
-- the Poly Haven textures (asphalt and pavement are the concrete floor and wall textures, re-tinted);
+- the floor textures (Concrete040, Asphalt026C, see below) and the Poly Haven concrete wall (pavement), re-tinted;
 - the props (barrels, crates, pallets, tyres, jerrycans);
 - the yard's distant skyline.
 
