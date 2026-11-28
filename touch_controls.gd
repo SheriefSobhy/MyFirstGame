@@ -6,7 +6,8 @@ extends Control
 ##  - Buttons: Shoot (hold for auto fire), Jump, Reload, Aim (aim down the
 ##    sights / sniper scope, on/off), Grenade (hold to see the throw arc,
 ##    let go to throw) and Switch: tap for the next weapon, or hold / drag to
-##    open the weapon wheel and let go over a weapon to pick it.
+##    open the weapon wheel and let go over a weapon to pick it. Third
+##    person only: SWAP (camera over the other shoulder).
 ## Each finger is tracked by its touch index, so you can move, look and
 ## shoot at the same time. Only shown on touch screen devices.
 ##
@@ -35,6 +36,8 @@ const BUTTONS := {
 	"switch": {"offset": Vector2(-300, -280), "radius": 48.0, "label": "SWITCH"},
 	"aim": {"offset": Vector2(-270, -440), "radius": 48.0, "label": "AIM"},
 	"grenade": {"offset": Vector2(-110, -505), "radius": 50.0, "label": "GRENADE"},
+	# Third person only: the camera goes over the other shoulder.
+	"shoulder": {"offset": Vector2(-430, -330), "radius": 34.0, "label": "SWAP"},
 }
 
 # Weapon wheel (opened from the Switch button).
@@ -153,6 +156,8 @@ func _press(pos: Vector2) -> String:
 			return button
 		"aim":
 			player.toggle_aim()
+		"shoulder":
+			player.swap_shoulder()
 		_:
 			# Only a touch that starts on the joystick moves; everywhere else
 			# (including the left half of the screen) is for aiming.
@@ -339,9 +344,17 @@ func _button_at(pos: Vector2) -> String:
 	return ""
 
 
-# The Aim button shows for every weapon that can aim (all of them).
+# The Aim button shows for every weapon that can aim (all of them); the
+# shoulder swap only in third person.
 func _button_shown(button_name: String) -> bool:
-	return edit_mode or button_name != "aim" or (player != null and player.can_aim())
+	if edit_mode:
+		return true
+	match button_name:
+		"aim":
+			return player != null and player.can_aim()
+		"shoulder":
+			return player != null and player.third_person
+	return true
 
 
 ## Where a button is on screen: its saved spot (Customize Controls) or the

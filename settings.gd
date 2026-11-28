@@ -9,6 +9,8 @@ extends Node
 
 signal changed
 
+const TpsCfg := preload("res://tps/tps_config.gd")
+
 const SETTINGS_PATH := "user://settings.cfg"
 const SAVE_PATH := "user://save.cfg"
 const MUSIC_BUS := "Music"
@@ -40,6 +42,10 @@ var aim_assist := true       # touch only: slower look over enemies, pull when a
 var debug_unlock_all := false # testing: every weapon from the start, every level unlock (weapons, maps)
 var left_handed := false     # touch controls mirrored: joystick right, buttons left
 var touch_opacity := 1.0     # touch buttons and joystick
+## "fpp" (first person) or "tpp" (third person over the shoulder, tps/).
+var camera_mode := "fpp"
+## Camera Tuning overrides (tps_config.gd TUNING keys); missing = the default.
+var tps_cam := {}
 ## Moved / resized touch buttons: name -> {"pos": Vector2, "scale": float}.
 ## pos.x >= 0 is measured from the left edge, < 0 from the right edge;
 ## pos.y (< 0) from the bottom edge. Buttons not in here use their default
@@ -126,6 +132,21 @@ func set_value(key: String, value: Variant) -> void:
 	changed.emit()
 
 
+## A third-person camera number (tps_config.gd TUNING).
+func tps_camera_value(key: String) -> float:
+	return tps_cam.get(key, TpsCfg.TUNING[key][3])
+
+
+func set_tps_camera_value(key: String, value: float) -> void:
+	tps_cam[key] = clampf(value, TpsCfg.TUNING[key][1], TpsCfg.TUNING[key][2])
+	changed.emit()
+
+
+func reset_tps_camera() -> void:
+	tps_cam.clear()
+	changed.emit()
+
+
 ## A touch button's saved layout ({} = its default spot and size).
 func button_layout(button_name: String) -> Dictionary:
 	return touch_layout.get(button_name, {})
@@ -151,6 +172,9 @@ func save_settings() -> void:
 	cfg.set_value("controls", "left_handed", left_handed)
 	cfg.set_value("controls", "touch_opacity", touch_opacity)
 	cfg.set_value("controls", "touch_layout", touch_layout)
+	cfg.set_value("controls", "camera", camera_mode)
+	for key: String in tps_cam:
+		cfg.set_value("tps_camera_debug", key, tps_cam[key])
 	cfg.set_value("graphics", "quality", quality)
 	cfg.set_value("graphics", "auto_quality", auto_quality)
 	cfg.set_value("graphics", "fps_cap", fps_cap)
@@ -236,6 +260,12 @@ func _load() -> void:
 			left_handed = bool(cfg.get_value("controls", "left_handed", left_handed))
 			touch_opacity = clampf(cfg.get_value("controls", "touch_opacity", touch_opacity), MIN_TOUCH_OPACITY, 1.0)
 			touch_layout = _clean_layout(cfg.get_value("controls", "touch_layout", {}))
+			# Tests start in first person (test_tps switches on its own).
+			camera_mode = "tpp" if str(cfg.get_value("controls", "camera", "fpp")) == "tpp" else "fpp"
+			for key: String in TpsCfg.TUNING:
+				if cfg.has_section_key("tps_camera_debug", key):
+					tps_cam[key] = clampf(float(cfg.get_value("tps_camera_debug", key)),
+							TpsCfg.TUNING[key][1], TpsCfg.TUNING[key][2])
 		quality = clampi(cfg.get_value("graphics", "quality", quality), Quality.LOW, Quality.AUTO)
 		auto_quality = clampi(cfg.get_value("graphics", "auto_quality", auto_quality), -1, Quality.HIGH)
 		fps_cap = int(cfg.get_value("graphics", "fps_cap", fps_cap))

@@ -3,8 +3,9 @@
 Most third-party assets in this project are released under
 [CC0 1.0 Universal (public domain)](https://creativecommons.org/publicdomain/zero/1.0/).
 The exceptions: the first-person guns are **CC BY 4.0** (credit required, see
-"Guns" below), and the enemy characters and first-person arms come from Adobe
-Mixamo (see "Enemies" below). For CC0 assets credit isn't required, but it's
+"Guns" below), the enemy characters and first-person arms come from Adobe
+Mixamo (see "Enemies" below), and the third-person backpack is a free
+CGTrader model (see "Third-person player: backpack"). For CC0 assets credit isn't required, but it's
 listed here with thanks.
 
 ## Textures and sky: Poly Haven (https://polyhaven.com)
@@ -136,6 +137,16 @@ recolours it (olive, dark grey), scales the rotor down to 9 m, simplifies it and
 exports the body and the rotor as separate meshes so the game can spin the rotor.
 The Sabotage generator and fuel tank are made from simple shapes in
 `missions/sabotage_target.gd` (the tank's red barrels are Poly Haven's Barrel 01).
+
+### Third-person player: backpack (CGTrader)
+
+| File (`assets/models/gear/`) | Used for | Work | Source |
+| --- | --- | --- | --- |
+| `backpack_high/med/low.glb` | The player's backpack in third person | "Militaly Bag Low-poly FREE", CGTrader (free model) | https://www.cgtrader.com (search "Militaly Bag Low-poly FREE") |
+
+The download (`BagFree.rar`) is kept in `art_source/backpack/` (git-ignored).
+`tools/blender/build_backpack.py` straightens it, scales it to 0.44 m, bakes
+the ambient occlusion into the olive colour map and makes three detail levels.
 
 ## Sounds
 

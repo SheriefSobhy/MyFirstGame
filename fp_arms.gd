@@ -65,7 +65,7 @@ func set_targets(right: Node3D, left: Node3D) -> void:
 
 
 func _process(_delta: float) -> void:
-	if not visible:
+	if not is_visible_in_tree():  # hidden, or the third-person camera
 		return
 	var to_skel := skel.global_transform.affine_inverse()
 	if right_target:

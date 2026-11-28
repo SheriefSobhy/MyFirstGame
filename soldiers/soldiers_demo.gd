@@ -9,6 +9,9 @@ extends Node
 ## times, soldiers) and quits. The flag is deleted at the start, so the next
 ## launch is normal.
 ##   adb shell "run-as <package> sh -c 'echo town > files/soldiers_demo'"
+## (options after the map: tpp / fpp camera, low / medium / high quality;
+## "shots" = instead of the demo, three close pictures of the third-person
+## body: idle, running, aiming, in user://tps_shots/, then it quits)
 ##   adb shell screenrecord --time-limit 60 /sdcard/soldiers_test.mp4
 
 const FLAG := "user://soldiers_demo"
@@ -31,6 +34,8 @@ var _hold := 0.0
 
 
 var _waypoints: Array = []
+var _sprint := false            # third person: a sprint stretch (_extras)
+var _shots := false
 
 
 static func requested() -> bool:
@@ -39,11 +44,32 @@ static func requested() -> bool:
 
 ## The map id written in the flag file ("yard" if none).
 static func requested_map() -> String:
-	var id := FileAccess.get_file_as_string(FLAG).strip_edges() if FileAccess.file_exists(FLAG) else ""
+	var id := _flag_words()[0] if not _flag_words().is_empty() else ""
 	return id if id in ["yard", "town", "warehouse"] else "yard"
 
 
+## Options after the map in the flag file: "tpp" / "fpp" (camera), "low" /
+## "medium" / "high" (quality), e.g. `echo yard tpp medium`. Applied for this
+## run only (not saved).
+static func apply_options() -> void:
+	for w: String in _flag_words():
+		match w:
+			"tpp", "fpp":
+				Settings.camera_mode = w
+			"shots":
+				pass
+			"low", "medium", "high":
+				Settings.quality = ["low", "medium", "high"].find(w)
+
+
+static func _flag_words() -> PackedStringArray:
+	if not FileAccess.file_exists(FLAG):
+		return PackedStringArray()
+	return FileAccess.get_file_as_string(FLAG).strip_edges().split(" ", false)
+
+
 func _ready() -> void:
+	var shots := "shots" in _flag_words()
 	DirAccess.remove_absolute(FLAG)
 	_main = get_parent()
 	if _main.base_map_id == "yard":
@@ -52,6 +78,8 @@ func _ready() -> void:
 	_player.give_weapon(RIFLE)
 	_player.switch_to(RIFLE)
 	_player.set_infinite_ammo(true)
+	if shots:
+		_close_shots()
 
 
 func _process(delta: float) -> void:
@@ -64,10 +92,13 @@ func _physics_process(delta: float) -> void:
 	if _t >= DURATION:
 		_finish()
 		return
+	if _shots:
+		return
 	if _player.is_dead:
 		return
 	if _player.health < 30:
 		_player.heal(40)
+	_extras()
 	_pick_timer -= delta
 	if _pick_timer <= 0.0:
 		_pick_timer = 0.2
@@ -86,6 +117,33 @@ func _physics_process(delta: float) -> void:
 	_move(delta)
 
 
+# Third person: shows the rest of the body's moves on the recording now and
+# then: a shoulder swap, grenade tosses, a crouched stretch.
+func _extras() -> void:
+	if not _player.third_person:
+		return
+	var t := _t
+	var prev := _t - get_physics_process_delta_time()
+	var at := func(s: float) -> bool: return prev < s and t >= s
+	if at.call(22.0) or at.call(48.0):
+		_player.swap_shoulder()
+	if at.call(14.0) or at.call(38.0) or at.call(60.0):
+		_player.start_grenade()
+	if at.call(14.6) or at.call(38.6) or at.call(60.6):
+		_player.throw_grenade()
+	# Sprint stretches (towards the next waypoint, not shooting).
+	if at.call(8.0) or at.call(43.0) or at.call(66.0):
+		_sprint = true
+		Input.action_press("sprint")
+	if at.call(11.5) or at.call(46.5) or at.call(69.0):
+		_sprint = false
+		Input.action_release("sprint")
+	if at.call(28.0):
+		Input.action_press("crouch")
+	if at.call(33.0):
+		Input.action_release("crouch")
+
+
 # Walks from waypoint to waypoint; stands still now and then while shooting.
 func _move(delta: float) -> void:
 	_leg_time += delta
@@ -100,6 +158,11 @@ func _move(delta: float) -> void:
 		_waypoint = (_waypoint + 1) % _waypoints.size()
 		_leg_time = 0.0
 		_hold = randf_range(0.5, 2.0)
+	if _sprint:
+		_player.touch_shoot = false
+		_player._turn_towards(wp + Vector3.UP * 1.5, 0.12)
+		_player.touch_move = Vector2(0, -1)
+		return
 	if _hold > 0.0 and _player.touch_shoot:
 		_hold -= delta
 		_player.touch_move = Vector2.ZERO
@@ -157,7 +220,7 @@ func _finish() -> void:
 		total += t
 	var n := maxi(_times.size(), 1)
 	var lines := PackedStringArray([
-		"map %s, model %s, quality %s, screen %s" % [_main.base_map_id, OS.get_model_name(), Settings.QUALITY_NAMES[Settings.effective_quality()], DisplayServer.window_get_size()],
+		"map %s, camera %s, model %s, quality %s, screen %s" % [_main.base_map_id, Settings.camera_mode, OS.get_model_name(), Settings.QUALITY_NAMES[Settings.effective_quality()], DisplayServer.window_get_size()],
 		"%.0f s, %d frames, avg %.1f fps" % [_t, _times.size(), 1000.0 * n / maxf(total, 1.0)],
 		"frame ms: median %.1f, 95%% %.1f, 99%% %.1f, max %.1f" % [sorted[n / 2], sorted[n * 95 / 100], sorted[n * 99 / 100], sorted[n - 1]],
 		"wave %d, kills %d, most enemies at once %d" % [_main.wave, _main.kills, _max_alive],
@@ -167,4 +230,32 @@ func _finish() -> void:
 		f.store_string("\n".join(lines) + "\n")
 		f.close()
 	print("\n".join(lines))
+	get_tree().quit()
+
+
+# "shots": the player stands still (invincible), then a camera 2.7 m away
+# at chest height takes the body idle, running and aiming.
+func _close_shots() -> void:
+	_shots = true
+	_player.invincible = true
+	var cam := Camera3D.new()
+	cam.fov = 45.0
+	_main.add_child(cam)
+	DirAccess.make_dir_recursive_absolute("user://tps_shots")
+	await get_tree().create_timer(5.0).timeout
+	for shot: Array in [["idle", Vector2.ZERO, false], ["running", Vector2(0, -1), false], ["aiming", Vector2.ZERO, true]]:
+		_player.touch_move = shot[1]
+		_player._aim_wanted = shot[2]
+		var end := Time.get_ticks_msec() + 1200
+		while Time.get_ticks_msec() < end:
+			var b: Basis = _player.global_basis
+			var p: Vector3 = _player.global_position
+			cam.global_position = p + (-b.z * 1.6 + b.x * 1.6).normalized() * 2.7 + Vector3.UP * 1.2
+			cam.look_at(p + Vector3.UP * 1.0)
+			cam.make_current()
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("user://tps_shots/%s.png" % shot[0])
+		_player.touch_move = Vector2.ZERO
+		_player._aim_wanted = false
 	get_tree().quit()

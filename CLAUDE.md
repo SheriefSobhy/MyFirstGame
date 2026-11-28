@@ -6,7 +6,7 @@ A first-person wave-survival shooter in Godot 4.7 (GDScript). Ships to the web
 - Godot: `C:\Godot\Godot_v4.7.2-stable_win64_console.exe`
 - Renderer: GL Compatibility (web/desktop), Mobile on Android. Keep every
   effect working in Compatibility. Third-party assets are CC0, except the
-  Mixamo characters/arms and the CC BY 4.0 Sketchfab guns (CREDITS.md). Raw art goes in `art_source/`
+  Mixamo characters/arms, the CC BY 4.0 Sketchfab guns and the CGTrader backpack (CREDITS.md). Raw art goes in `art_source/`
   (git-ignored: some FBX files are over 100 MB). Never commit raw FBX.
 - Style: plain GDScript, `preload()` constants instead of `class_name`,
   UI mostly built in code, every balance number in a config script.
@@ -28,6 +28,7 @@ A first-person wave-survival shooter in Godot 4.7 (GDScript). Ships to the web
 | **Persistent progression** | config `progression_config.gd`, state `progress.gd` (autoload `Progress`) |
 | Armory / Achievements screens | `ui/armory_menu.gd`, `ui/achievements_menu.gd` (overlays on the main menu) |
 | Weapon skins (material tint / camo) | `weapon_skins.gd` |
+| **Third-person camera** (Settings > Camera: FPP / TPP) | `tps/` (see "Third person") |
 | **Lighting mood** (3 maps, not Training) | config `atmosphere_config.gd`, builder `atmosphere.gd` (created by `main.gd`), shader `effects/light_shaft.gdshader` |
 | Maps list, modes | `maps.gd` (`LIST` for map select, `MODES`, `save_key`, `for_mode`, `TRAINING` for the arena) |
 | **Training Arena** (main menu > Training) | scene `maps/training.tscn` (built by `build_maps.gd`), `training/training.gd` (extends `main.gd`), `training/target.gd`, `training/weapon_rack.gd`, `training/training_ui.gd`, config `training_config.gd` |
@@ -236,7 +237,7 @@ Each test is a SceneTree script that prints PASS/FAIL and exits 1 on failure:
 
 Tests: `test_progression`, `test_economy`, `test_game_loop`, `test_maps`,
 `test_weapons`, `test_combat_feel`, `test_enemies`, `test_mobile`,
-`test_training`, `test_touch`, `test_soldiers`, `test_missions`, `test_navigation` (run that one with `--fixed-fps 60`). Most accept `-- --shots <folder>`
+`test_training`, `test_touch`, `test_soldiers`, `test_missions`, `test_tps`, `test_navigation` (run that one with `--fixed-fps 60`). Most accept `-- --shots <folder>`
 (without `--headless`) to save screenshots for a visual check.
 
 - Under a tool script, `Progress` starts empty and saves to
@@ -359,6 +360,48 @@ textures). Colour maps 1024/512/256 px, normal + metal/rough maps half that
   then start the app: `weapon_tour.gd` screenshots every gun (hip / ADS /
   fire / reload) into `files/tour/` with an FPS report, then quits. Pull with
   `adb exec-out run-as <package> tar c files/tour > tour.tar`.
+
+## Third person (`tps/`)
+
+`Settings.camera_mode` "fpp" (default) / "tpp", saved in settings.cfg
+[controls] camera (not loaded under a tool script); `player.set_third_person()`
+switches live (pause menu Settings). Every number: `tps/tps_config.gd`.
+
+- Body `tps_character.gd` (made the first time TPP is on, child of the
+  player): soldier_<lod>.glb + tint, helmet, armband, backpack
+  (`assets/models/gear/backpack_<lod>.glb` on a Spine2 BoneAttachment3D,
+  `PACK_OFFSET`; built by `tools/blender/build_backpack.bat` from
+  `art_source/backpack/BagFree.rar`, CGTrader). Anims `player_anims.res`
+  (`mixamo_anims.gd -- --only player`, PLAYER_SET; "inplace" jump).
+- Legs: one clip per gait, never a 2-D blend of directional clips (out of
+  phase: crossed / wobbly legs on diagonals). The hips turn to the movement
+  (`leg_yaw`): gait "fwd" = walk -> run, "back" = walk back (sped up; the
+  reversed run looked like a moonwalk), picked to keep the legs nearest the
+  chest (the Mixamo rifle stance turns the chest ~40 deg right), with
+  hysteresis. Each clip plays at ground speed / its own speed. Idle: legs
+  stay until the aim is 60 deg off, then step round (strafe clips).
+- Upper body (`tps_rig.gd`): the spine gets the upper clip's posture relative
+  to the aim (`upper_hips` = that clip's own Hips; layering it on the run's
+  leaning hips caused the hunch), chest twist capped at `CHEST_TWIST` (60)
+  from the hips, small run lean, spine pitch. Sprint = the whole run clip
+  (layer off), rifle carried low (`SPRINT_DIR`) from the right palm. Gun grip
+  at `GRIP[hold]` aimed at the crosshair's hit point, two-bone IK of both
+  hands (left hand follows the magazine on reloads). Reload: gun follows the
+  right hand; grenade: the left. The rigged pose only exists during
+  `skeleton_updated`: read hands / feet / hips / neck from `tps_character.posed`.
+- `tps_camera.gd`: PUBG-style, 1.6 m behind, 0.35 m above Head, 0.45 m to the
+  shoulder side, FOV 70 (keeps yaw / pitch / shake): close (feet below the screen),
+  left of the crosshair. Lagged pivot, sphere cast (enemies excluded),
+  shoulder swap (V / touch SWAP), AIM closer; sniper scope is first person.
+- Shots: `player.shot_origin()` (crosshair ray point nearest the head), then
+  `_fire_ray` checks muzzle -> hit point and hits whatever blocks the gun.
+  Muzzle flash is reparented onto the body's gun; tracers, casings from it.
+- Crouch (hold C, both modes, no touch button): slower, eyes lower, same capsule.
+- Phone: soldiers demo flag takes options (`echo yard tpp medium`; TPP adds
+  sprint stretches; `shots` = 3 close pictures idle / running / aiming in
+  `files/tps_shots/`, then quits). Lab tools (window): `tools/tps_lab.gd`
+  (body from outside per move state), `tools/tps_anim_lab.gd` (raw FBX vs clip).
+  A24 Medium, Yard Combat: TPP ~37 fps, FPP ~39.
 
 ## Enemy models (Mixamo)
 

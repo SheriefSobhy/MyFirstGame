@@ -16,6 +16,15 @@ extends CharacterBody3D
 ## camera with that FOV (ViewModel is also scaled sideways and up by
 ## tan(fov / 2) / tan(view_fov / 2), the same picture as a second projection,
 ## without the cost), so a wide phone screen doesn't stretch them.
+##
+## Third person (Settings.camera_mode "tpp", set_third_person()): ViewModel
+## is hidden, the body is tps/tps_character.gd (child of the player, so it
+## turns with the view) and the camera sits over the shoulder of Head
+## (tps/tps_camera.gd; Head still holds yaw / pitch / shake). Bullets still go
+## through the crosshair: along the camera's ray from the point nearest the
+## head (shot_origin()), then a ray from the gun's muzzle to that hit point
+## checks the gun has a clear line (_fire_ray). The sniper's scope is first
+## person in both modes.
 
 signal health_changed(health: int)
 ## reserve is -1 when the weapon has unlimited spare ammo.
@@ -45,10 +54,18 @@ const Casings := preload("res://effects/casings.gd")
 const FpArms := preload("res://fp_arms.gd")
 const Progression := preload("res://progression_config.gd")
 const Grenade := preload("res://effects/grenade.gd")
+const TpsCharacter := preload("res://tps/tps_character.gd")
+const TpsCamera := preload("res://tps/tps_camera.gd")
+const TpsCfg := preload("res://tps/tps_config.gd")
 
 const WALK_SPEED := 5.0
 const RUN_SPEED := 8.5
 const JUMP_VELOCITY := 5.0
+## Crouching (hold C): slower, eyes lower. The collision capsule stays, so
+## enemies hit a crouched player the same.
+const CROUCH_SPEED := 2.2
+const HEAD_HEIGHT := 1.6
+const CROUCH_HEAD := 1.15
 const MOUSE_SENSITIVITY := 0.002  # radians per pixel of mouse movement
 ## Walking is needed to reach the weapon and ammo pickups. Set this to false
 ## to stand still and only aim, shoot, reload and jump.
@@ -204,6 +221,13 @@ var _arms_sets := {}       # fp_arms model name -> its Arms node ("arms", "glove
 var _shake := 0.0
 var _sprint := 0.0         # 0 = gun up, 1 = sprint pose
 var _casings: Node3D
+var _crouching := false
+
+## Third-person camera mode (see the top of this file).
+var third_person := false
+var _tps: Node3D             # tps_character.gd, made the first time TPP is on
+var _tps_cam: RefCounted     # tps_camera.gd
+var _fp_flash_light := Vector2.ZERO  # first person's flash light: energy, range
 
 @onready var head: Node3D = $Head
 @onready var camera: Camera3D = $Head/Camera3D
@@ -250,9 +274,116 @@ func _ready() -> void:
 	add_child(_casings)
 	_show_weapon(start_weapon_index())
 	_build_throw_preview()
+	_add_key("crouch", KEY_C)
+	_add_key("shoulder_swap", KEY_V)
+	set_third_person(Settings.camera_mode == "tpp")
+	Settings.changed.connect(_on_settings_changed)
 	# On touch devices the mouse is never captured; touch controls are used instead.
 	if not DisplayServer.is_touchscreen_available():
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _on_settings_changed() -> void:
+	if (Settings.camera_mode == "tpp") != third_person:
+		set_third_person(Settings.camera_mode == "tpp")
+	if third_person:
+		_snap_fov()  # Camera Tuning, live (also while paused)
+
+
+## Field of view without aiming: first person BASE_FOV, third person's own.
+func _base_fov() -> float:
+	return Settings.tps_camera_value("fov") if third_person else BASE_FOV
+
+
+# The field of view for the current mode and aim state.
+func _target_fov(aiming: bool) -> float:
+	if not aiming:
+		return _base_fov()
+	var w := current_weapon()
+	if w.sight == "scope":
+		return w.zoom_fov
+	return lerpf(_base_fov(), w.ads_fov, TpsCfg.AIM_FOV_SHARE) if third_person else w.ads_fov
+
+
+func _snap_fov() -> void:
+	if _fov_tween:
+		_fov_tween.kill()
+	camera.fov = _target_fov(_aiming)
+
+
+## Camera Tuning: moves the third-person camera while the game is paused.
+func refresh_third_person_camera(delta: float) -> void:
+	if third_person:
+		_tps_cam.update(self, delta)
+
+
+# Keys for actions that aren't in project.godot's input map.
+static func _add_key(action: String, key: Key) -> void:
+	if InputMap.has_action(action):
+		return
+	InputMap.add_action(action)
+	var e := InputEventKey.new()
+	e.physical_keycode = key
+	InputMap.action_add_event(action, e)
+
+
+## First person (false) or third person over the shoulder (true). Can change
+## mid-match (the pause menu's Settings).
+func set_third_person(on: bool) -> void:
+	third_person = on
+	if on and _tps == null:
+		_tps = TpsCharacter.new()
+		add_child(_tps)
+		_tps.setup(self)
+		for v: Node3D in _tps.views():
+			v.eject.connect(_on_tps_eject.bind(v))
+		_tps_cam = TpsCamera.new()
+	if _tps != null:
+		_tps.visible = on
+		_tps.tree.active = on
+		_tps.rig.active = on
+		if on:
+			_tps.show_weapon(weapon_index)
+			_tps_cam.reset()
+	view_model.visible = not on and not _scoped
+	if not on:
+		camera.position = Vector3.ZERO
+	_place_flash()
+	if _aiming:
+		_set_aiming(false)  # aims again next frame with this mode's zoom
+	if _tps != null:
+		_tps.set_body_visible(on and not _scoped)
+	_snap_fov()
+
+
+## The third-person body (null until third person was first switched on).
+func tps_character() -> Node3D:
+	return _tps if third_person else null
+
+
+## Touch button / V: the camera goes over the other shoulder.
+func swap_shoulder() -> void:
+	if _tps_cam != null:
+		_tps_cam.swap_shoulder()
+
+
+func shoulder_side() -> float:
+	return _tps_cam.side if _tps_cam != null else 1.0
+
+
+# The muzzle flash sits on the first-person gun, or on the third-person one.
+func _place_flash() -> void:
+	var parent: Node3D = _tps.muzzle() if third_person and _tps != null else muzzle
+	if muzzle_flash.get_parent() != parent:
+		muzzle_flash.reparent(parent, false)
+		muzzle_flash.position = Vector3.ZERO
+	# Third person: a much weaker light (no orange glow on nearby walls).
+	var light: OmniLight3D = muzzle_flash.get_node("FlashLight")
+	if _fp_flash_light == Vector2.ZERO:
+		_fp_flash_light = Vector2(light.light_energy, light.omni_range)
+	var tpp := third_person and _tps != null
+	light.light_energy = TpsCfg.FLASH_ENERGY if tpp else _fp_flash_light.x
+	light.omni_range = TpsCfg.FLASH_RANGE if tpp else _fp_flash_light.y
 
 
 # Builds the first-person model for one weapon (weapon_view.gd: the model
@@ -318,6 +449,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_aim_wanted = true
 	elif event.is_action_released("aim"):
 		_aim_wanted = false
+	elif event.is_action_pressed("shoulder_swap"):
+		swap_shoulder()
 	else:
 		for i in Weapons.LIST.size():
 			if event.is_action_pressed("weapon_%d" % (i + 1)):
@@ -335,6 +468,8 @@ func _process(delta: float) -> void:
 	if want_aim != _aiming:
 		_set_aiming(want_aim)
 	_update_feel(delta)
+	if third_person:
+		_tps_cam.update(self, delta)
 	_throw_cooldown -= delta
 	if _grenade_held:
 		_update_throw_preview()
@@ -359,9 +494,12 @@ func _physics_process(delta: float) -> void:
 		input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 		input_dir = (input_dir + touch_move).limit_length(1.0)
 	var direction := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
-	var speed := RUN_SPEED if Input.is_action_pressed("sprint") else WALK_SPEED
+	_crouching = MOVEMENT_ENABLED and Input.is_action_pressed("crouch") and is_on_floor()
+	var speed := RUN_SPEED if Input.is_action_pressed("sprint") and not _crouching else WALK_SPEED
 	if _aiming:
 		speed = WALK_SPEED * ADS_MOVE_SCALE
+	if _crouching:
+		speed = minf(speed, CROUCH_SPEED)
 	speed *= current_weapon().move_scale  # heavy guns (LMG) slow you down
 	velocity.x = direction.x * speed
 	velocity.z = direction.z * speed
@@ -394,13 +532,34 @@ func _physics_process(delta: float) -> void:
 ## Scaled by the look sensitivity from the settings screen. With aim assist
 ## on, finger looking slows down while the crosshair is on an enemy.
 func look(relative: Vector2, from_touch := false) -> void:
-	relative *= camera.fov / BASE_FOV * Settings.look_sensitivity
+	relative *= camera.fov / _base_fov() * Settings.look_sensitivity
 	if from_touch and _assist_over != null and aim_assist_active():
 		relative *= ASSIST_SLOW
 	rotate_y(-relative.x * MOUSE_SENSITIVITY)
 	head.rotate_x(-relative.y * MOUSE_SENSITIVITY)
 	head.rotation.x = clampf(head.rotation.x, deg_to_rad(-89.0), deg_to_rad(89.0))
 	_sway = (_sway + relative).limit_length(60.0)
+
+
+## For the third-person body (tps_character.gd).
+func is_crouching() -> bool:
+	return _crouching
+
+
+func is_switching() -> bool:
+	return _switching
+
+
+func aim_blend() -> float:   # 0 = hip, 1 = aimed in
+	return _ads
+
+
+func sprint_blend() -> float:
+	return _sprint
+
+
+func recoil_amount() -> float:
+	return _recoil
 
 
 ## Called by the touch Jump button; the jump happens on the next physics frame.
@@ -475,9 +634,10 @@ func shoot() -> void:
 	muzzle_flash.visible = true
 	muzzle_flash.rotation.z = randf() * TAU
 	# x1.4 at VIEW_SCALE 0.5: the flash is inside the scaled-down ViewModel,
-	# closer to the eye.
-	muzzle_flash.scale = Vector3.ONE * w.flash_size * 0.7 / view_scale_of(w) * randf_range(0.8, 1.2)
-	_flash_timer = FLASH_TIME
+	# closer to the eye. Third person: on the gun, life size, seen from further.
+	var flash_scale: float = w.flash_size * (1.5 if third_person else 0.7 / view_scale_of(w))
+	muzzle_flash.scale = Vector3.ONE * flash_scale * randf_range(0.8, 1.2)
+	_flash_timer = TpsCfg.FLASH_TIME if third_person else FLASH_TIME
 	shoot_sound.pitch_scale = w.shot_pitch * randf_range(0.95, 1.05)
 	shoot_sound.play()
 	_recoil = minf(_recoil + w.recoil, maxf(1.5, w.recoil))
@@ -487,6 +647,8 @@ func shoot() -> void:
 		_recoil_side = randf_range(-1.0, 1.0)
 	_shake = maxf(_shake, w.shake)
 	_view().fire(_mag[weapon_index] == 0)
+	if _tps != null:
+		_tps.fire(_mag[weapon_index] == 0)
 	if w.cycle_sound:
 		_play_cycle(w)
 
@@ -498,6 +660,8 @@ func shoot() -> void:
 		spread = w.scoped_spread + _spread
 	elif _aiming:
 		spread *= w.ads_spread
+	if third_person and not _scoped:
+		spread *= float(w.get("tpp_spread", TpsCfg.SPREAD))
 	_spread = minf(_spread + w.spread_per_shot, w.max_spread)
 	Haptics.shot()
 	# Pellets through the head hitbox do double damage.
@@ -506,11 +670,13 @@ func shoot() -> void:
 	for i in w.pellets:
 		var dir := _spread_direction(spread)
 		var hit := _fire_ray(dir, w.range)
+		if third_person and i == 0 and _tps != null:
+			_tps.tracer(hit.position if not hit.is_empty() else shot_origin() + dir * w.range)
 		if hit.is_empty():
 			continue
 		var target: Object = hit.collider
 		if target.has_method("take_damage"):
-			var head: bool = target.has_method("is_head_hit") and target.is_head_hit(camera.global_position, dir)
+			var head: bool = target.has_method("is_head_hit") and target.is_head_hit(hit.from, hit.dir)
 			var dmg: int = roll_damage(weapon_index) * (HEADSHOT_MULTIPLIER if head else 1)
 			if insta_kill and "hp" in target and not target.get("kind") == "boss":
 				dmg = maxi(dmg, target.hp)  # Insta-Kill power-up (not the Boss)
@@ -533,10 +699,42 @@ func shoot() -> void:
 	head.rotation.x = minf(head.rotation.x + deg_to_rad(w.view_kick), deg_to_rad(89.0))
 
 
-func _fire_ray(dir: Vector3, length: float) -> Dictionary:
+## Where bullets start: the camera; in third person the point on the
+## crosshair ray nearest the head, so nothing between the camera and the
+## player is hit (and the aim stays exactly on the crosshair).
+func shot_origin() -> Vector3:
 	var from := camera.global_position
+	if not third_person or _scoped:
+		return from
+	var fwd := -camera.global_basis.z
+	return from + fwd * maxf((head.global_position - from).dot(fwd), 0.0)
+
+
+# One bullet along `dir` from shot_origin(). The hit (empty = nothing) has
+# "from" and "dir" added: the ray that hit (headshots are tested along it).
+# Third person: the point on the crosshair is only reached if the gun has a
+# clear line to it from its muzzle (or from the eyes, if the muzzle is in a
+# wall); otherwise the bullet hits what is in the way.
+func _fire_ray(dir: Vector3, length: float) -> Dictionary:
+	var space := get_world_3d().direct_space_state
+	var from := shot_origin()
 	var query := PhysicsRayQueryParameters3D.create(from, from + dir * length, SHOT_MASK, [get_rid()])
-	return get_world_3d().direct_space_state.intersect_ray(query)
+	var hit := space.intersect_ray(query)
+	if third_person and not _scoped and _tps != null:
+		var end: Vector3 = hit.position if not hit.is_empty() else from + dir * length
+		var start := head.global_position
+		var m: Vector3 = _tps.muzzle().global_position
+		if space.intersect_ray(PhysicsRayQueryParameters3D.create(start, m, SHOT_MASK, [get_rid()])).is_empty():
+			start = m
+		var line := space.intersect_ray(PhysicsRayQueryParameters3D.create(start, end, SHOT_MASK, [get_rid()]))
+		if not line.is_empty() and line.position.distance_to(end) > TpsCfg.MUZZLE_CLEARANCE:
+			line.from = start
+			line.dir = (end - start).normalized()
+			return line
+	if not hit.is_empty():
+		hit.from = from
+		hit.dir = dir
+	return hit
 
 
 # A random direction inside a cone of `degrees` around where the camera looks.
@@ -554,6 +752,8 @@ func _spread_direction(degrees: float) -> Vector3:
 func _play_cycle(w: Dictionary) -> void:
 	_kill_weapon_tween()
 	_view().cycle(w.cycle_delay)
+	if _tps != null:
+		_tps.cycle(w.cycle_delay)
 	_weapon_tween = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	_weapon_tween.tween_interval(w.cycle_delay)
 	_weapon_tween.tween_callback(func() -> void:
@@ -573,7 +773,7 @@ func _view() -> Node3D:
 # Spent casings: thrown right, up and a little back from the ejection port.
 func _on_eject(count: int, view: Node3D) -> void:
 	var w: Dictionary = view.stats
-	if w.casing == "" or not view.visible or not is_inside_tree():
+	if w.casing == "" or not view.visible or not is_inside_tree() or third_person:
 		return
 	var b := camera.global_basis
 	var at: Vector3 = view.port.global_position
@@ -586,6 +786,20 @@ func _on_eject(count: int, view: Node3D) -> void:
 			v = b.y * -0.6 + b.x * randf_range(-0.4, 0.2) + velocity
 			at = view.port.global_position + b * Vector3(randf_range(-0.01, 0.01), randf_range(-0.01, 0.01), 0.0)
 		_casings.spawn(w.casing, at, view.global_basis.orthonormalized() * Basis(Vector3.FORWARD, PI / 2.0), v, view_scale_of(w))
+
+
+# Third person: casings out of the body's gun, to its right and up.
+func _on_tps_eject(count: int, view: Node3D) -> void:
+	var w: Dictionary = view.stats
+	if w.casing == "" or not third_person or not view.is_visible_in_tree():
+		return
+	var b: Basis = view.global_basis.orthonormalized()  # x = barrel, y = up, z = right
+	for i in count:
+		var v := b.z * CASING_SPEED.x + b.y * CASING_SPEED.y - b.x * CASING_SPEED.z
+		if count > 1:
+			v = b.y * -0.6
+		v += Vector3(randf_range(-0.3, 0.3), randf_range(-0.2, 0.3), randf_range(-0.3, 0.3)) + velocity
+		_casings.spawn(w.casing, view.port.global_position, b * Basis(Vector3.FORWARD, PI / 2.0), v, 1.0)
 
 
 ## ViewModel's scale for weapon `w` (see the top of this file).
@@ -619,6 +833,8 @@ func start_reload() -> void:
 	# Reload animation (weapon_view.gd): parts, hands and the gun's tilt.
 	_kill_weapon_tween()
 	_view().reload(_reload_timer, weapon_reload)
+	if _tps != null:
+		_tps.reload(_reload_timer)
 
 
 func _finish_reload() -> void:
@@ -634,6 +850,8 @@ func _finish_reload() -> void:
 func _cancel_reload() -> void:
 	if _reload_timer > 0.0:
 		_view().reset()
+	if _tps != null:
+		_tps.cancel_reload()
 	_reload_timer = 0.0
 	_reload_queued = false
 	if _sound_tween:
@@ -715,6 +933,9 @@ func _show_weapon(index: int) -> void:
 		_arms_sets[k].visible = k == set_name
 	arms = _arms_sets[set_name]
 	arms.set_targets(_view().right_target, _view().left_target)
+	if _tps != null:
+		_tps.show_weapon(index)
+		_place_flash()
 	weapon_changed.emit(w.name)
 	_emit_ammo()
 
@@ -738,13 +959,10 @@ func _set_aiming(on: bool) -> void:
 	_aim_time = 0.0
 	var w := current_weapon()
 	var scope: bool = w.sight == "scope"
-	var fov := BASE_FOV
-	if on:
-		fov = w.zoom_fov if scope else w.ads_fov
 	if _fov_tween:
 		_fov_tween.kill()
 	_fov_tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-	_fov_tween.tween_property(camera, "fov", fov, 0.12 if scope else ADS_TIME)
+	_fov_tween.tween_property(camera, "fov", _target_fov(on), 0.12 if scope else ADS_TIME)
 	if _ads_tween:
 		_ads_tween.kill()
 	_ads_tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
@@ -754,9 +972,11 @@ func _set_aiming(on: bool) -> void:
 		_scoped = scoped
 		# The gun and arms would block the scope view.
 		weapon_sway.visible = not scoped
-		view_model.visible = not scoped
+		view_model.visible = not scoped and not third_person
+		if _tps != null and not scoped:
+			_tps.set_body_visible(third_person)
 		scope_changed.emit(scoped)
-	aim_changed.emit(on, w.sight)
+	aim_changed.emit(on, "tpp" if third_person and not scope else w.sight)
 
 
 # --- Aim assist (touch only) ------------------------------------------------
@@ -1028,6 +1248,11 @@ func show_all_view_models(on: bool) -> void:
 	for a: Node3D in _arms_sets.values():
 		a.visible = on or a == current
 	_casings.warm(on, camera.global_position - camera.global_basis.z * 0.5)
+	# Third person: the first-person guns are compiled too (a switch to
+	# first person mid-match), and every body gun.
+	view_model.visible = on or (not third_person and not _scoped)
+	if _tps != null and third_person:
+		_tps.show_all_guns(on)
 
 
 # --- Health -----------------------------------------------------------------
@@ -1061,6 +1286,9 @@ func take_damage(amount: int) -> void:
 		is_dead = true
 		_set_aiming(false)
 		cancel_grenade()
+		if _tps != null:
+			# The revive offer / Game Over pause the game: the body still falls.
+			_tps.process_mode = Node.PROCESS_MODE_ALWAYS
 		died.emit()
 
 
@@ -1070,6 +1298,8 @@ func revive(invulnerable := 0.0) -> void:
 	is_dead = false
 	health = MAX_HEALTH
 	_invulnerable = invulnerable
+	if _tps != null:
+		_tps.process_mode = Node.PROCESS_MODE_INHERIT
 	_aim_wanted = false
 	touch_move = Vector2.ZERO
 	touch_shoot = false
@@ -1126,6 +1356,8 @@ func start_grenade() -> void:
 	if is_dead or _grenade_held or (grenades <= 0 and not infinite_grenades) or _throw_cooldown > 0.0:
 		return
 	_grenade_held = true
+	if _tps != null:
+		_tps.grenade_hold()
 	_play_reload_sound(PIN_SOUND)
 	_update_throw_preview()
 	_preview.visible = true
@@ -1138,7 +1370,11 @@ func throw_grenade() -> void:
 	_grenade_held = false
 	_hide_throw_preview()
 	if is_dead or (grenades <= 0 and not infinite_grenades):
+		if _tps != null:
+			_tps.grenade_cancel()
 		return
+	if _tps != null:
+		_tps.grenade_throw()
 	if not infinite_grenades:
 		grenades -= 1
 	_throw_cooldown = THROW_COOLDOWN
@@ -1161,6 +1397,8 @@ func throw_grenade() -> void:
 
 ## Lets go of a held grenade without throwing it (pause, death).
 func cancel_grenade() -> void:
+	if _grenade_held and _tps != null:
+		_tps.grenade_cancel()
 	_grenade_held = false
 	_hide_throw_preview()
 
@@ -1175,6 +1413,10 @@ func _throw_origin() -> Vector3:
 	var b := camera.global_basis
 	var from := camera.global_position
 	var to := from + b * Vector3(0.24, -0.2, -0.3)
+	if third_person and not _scoped:
+		# Third person: from the body's right hand side, not the camera.
+		from = head.global_position
+		to = from + b * Vector3(0.3 * shoulder_side(), -0.1, -0.5)
 	var q := PhysicsRayQueryParameters3D.create(from, to, SHOT_MASK | 2, [get_rid()])
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	return from if not hit.is_empty() else to
@@ -1273,6 +1515,7 @@ func _update_throw_preview() -> void:
 
 # Head bob, footsteps, weapon sway, recoil and camera shake.
 func _update_feel(delta: float) -> void:
+	head.position.y = move_toward(head.position.y, CROUCH_HEAD if _crouching else HEAD_HEIGHT, delta * 3.0)
 	var speed := Vector2(velocity.x, velocity.z).length()
 	var moving := is_on_floor() and speed > 0.5 and not is_dead
 	if moving:

@@ -646,6 +646,7 @@ func set_scoped(scoped: bool) -> void:
 
 ## Aiming with any weapon: the sights (or the scope) replace the crosshair.
 ## Iron sights also get a small dot, so the exact aim point stays clear.
+## sight "tpp" (third person, over the shoulder): the crosshair stays.
 func set_aiming(aiming: bool, sight := "iron") -> void:
 	_aiming = aiming
 	_sight = sight
@@ -653,7 +654,7 @@ func set_aiming(aiming: bool, sight := "iron") -> void:
 
 
 func _update_crosshair() -> void:
-	crosshair.visible = not _aiming and not scope_overlay.visible and not is_game_over
+	crosshair.visible = (not _aiming or _sight == "tpp") and not scope_overlay.visible and not is_game_over
 	aim_dot.visible = _aiming and _sight == "iron" and not is_game_over
 
 

@@ -52,6 +52,8 @@ extends RefCounted
 ##  ads_spread      spread multiplier while aiming down the sights (0.5 = half)
 ##  sight_at        where along the gun the front sight sits, 0 = back .. 1 = muzzle
 ##  ads_offset      extra nudge (m) for the gun while aiming, if a hand is in the way
+##  tpp_spread      optional: third person's share of the spread (tps_config.gd SPREAD)
+##  tracer_every    optional: third person draws a tracer every Nth shot (TRACER_EVERY)
 ##
 ## Optional first-person fields (only the Pistol sets them; see player.gd):
 ##  arms            fp_arms.gd model: "arms" (default) or "gloves" (hands + short sleeves)
@@ -194,6 +196,7 @@ const LIST := [
 		"automatic": false,
 		"damage": 1,
 		"pellets": 8,
+		"tpp_spread": 0.85,
 		"spread": 6.0,
 		"spread_per_shot": 0.0,
 		"max_spread": 0.0,
@@ -377,6 +380,8 @@ const LIST := [
 	},
 	{
 		"name": "LMG",
+		"tpp_spread": 0.4,
+		"tracer_every": 4,
 		"model": preload("res://assets/models/guns/lmg_med.glb"),
 		"view_model": "lmg",
 		"hold": "rifle",

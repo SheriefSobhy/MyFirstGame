@@ -7,11 +7,15 @@ extends Control
 signal closed
 
 const ControlsEditor := preload("res://ui/controls_editor.gd")
+const CameraTuning := preload("res://ui/camera_tuning.gd")
 
 var _reset_armed := false
 ## Customize Controls (made the first time it opens).
 var controls_editor: ControlsEditor
 var fps_buttons: Array[Button] = []
+var camera_buttons: Array[Button] = []   # FPP, TPP
+var tuning_button: Button                # debug option, third person only
+var camera_tuning: CameraTuning          # made the first time it opens
 var left_handed_button: CheckButton
 var customize_button: Button
 var tutorial_button: Button
@@ -104,6 +108,31 @@ func _build_extra_rows() -> void:
 	box.add_child(fps_row)
 	box.move_child(fps_row, box.get_node("ToggleRow").get_index() + 1)
 
+	# Camera: first person / third person (over the shoulder).
+	var cam_row := HBoxContainer.new()
+	cam_row.name = "CameraRow"
+	cam_row.add_theme_constant_override("separation", 14)
+	var cam_label := Label.new()
+	cam_label.text = "Camera"
+	cam_label.size_flags_horizontal = SIZE_EXPAND_FILL
+	cam_row.add_child(cam_label)
+	var cam_group := ButtonGroup.new()
+	for mode: String in ["fpp", "tpp"]:
+		var b := Button.new()
+		b.name = mode.to_upper()
+		b.text = mode.to_upper()
+		b.toggle_mode = true
+		b.button_group = cam_group
+		b.custom_minimum_size = Vector2(130, 60)
+		b.tooltip_text = "First person" if mode == "fpp" else "Third person, over the shoulder (swap shoulders with V or the touch button)"
+		b.pressed.connect(func() -> void:
+			Settings.set_value("camera_mode", mode)
+			_refresh_tuning_button())
+		cam_row.add_child(b)
+		camera_buttons.append(b)
+	box.add_child(cam_row)
+	box.move_child(cam_row, fps_row.get_index() + 1)
+
 	var controls_row := HBoxContainer.new()
 	controls_row.name = "ControlsRow"
 	controls_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -119,7 +148,20 @@ func _build_extra_rows() -> void:
 	tutorial_button.pressed.connect(_on_replay_tutorial)
 	controls_row.add_child(tutorial_button)
 	box.add_child(controls_row)
-	box.move_child(controls_row, fps_row.get_index() + 1)
+	box.move_child(controls_row, cam_row.get_index() + 1)
+
+	# A debug option under the others: only shown with "Debug: all weapons" on.
+	tuning_button = Button.new()
+	tuning_button.name = "DebugCameraTuning"
+	tuning_button.text = "Debug: camera tuning"
+	tuning_button.size_flags_horizontal = SIZE_SHRINK_CENTER
+	tuning_button.custom_minimum_size = Vector2(300, 56)
+	tuning_button.add_theme_font_size_override("font_size", 20)
+	tuning_button.pressed.connect(open_camera_tuning)
+	box.add_child(tuning_button)
+	box.move_child(tuning_button, box.get_node("BottomRow").get_index() + 1)
+	(%DebugUnlock as CheckButton).toggled.connect(func(_on: bool) -> void:
+		_refresh_tuning_button.call_deferred())
 
 
 func open() -> void:
@@ -134,8 +176,26 @@ func close() -> void:
 	if controls_editor != null and controls_editor.visible:
 		controls_editor.close()
 	Settings.save_settings()
+	if camera_tuning != null:
+		camera_tuning.close()
 	visible = false
 	closed.emit()
+
+
+# The settings screen steps aside so the game shows behind the sliders.
+func open_camera_tuning() -> void:
+	if camera_tuning == null:
+		camera_tuning = CameraTuning.new()
+		camera_tuning.name = "CameraTuning"
+		add_child(camera_tuning)
+		camera_tuning.closed.connect(_show_main_panel.bind(true))
+	_show_main_panel(false)
+	camera_tuning.open()
+
+
+func _show_main_panel(on: bool) -> void:
+	($Dim as Control).visible = on
+	($Panel as Control).visible = on
 
 
 func open_controls_editor() -> void:
@@ -192,9 +252,16 @@ func _refresh() -> void:
 	for i in fps_buttons.size():
 		fps_buttons[i].set_pressed_no_signal(Settings.FPS_CAPS[i] == Settings.fps_cap)
 	left_handed_button.set_pressed_no_signal(Settings.left_handed)
+	camera_buttons[0].set_pressed_no_signal(Settings.camera_mode != "tpp")
+	camera_buttons[1].set_pressed_no_signal(Settings.camera_mode == "tpp")
+	_refresh_tuning_button()
 	# Resetting is for the menus, not the middle of a match.
 	(%DebugReset as Button).visible = not Progress.in_match()
 	_refresh_labels()
+
+
+func _refresh_tuning_button() -> void:
+	tuning_button.visible = Settings.debug_unlock_all and Settings.camera_mode == "tpp"
 
 
 func _refresh_labels() -> void:

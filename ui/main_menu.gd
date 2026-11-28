@@ -60,6 +60,7 @@ func _ready() -> void:
 		LoadingScreen.go.call_deferred(get_tree(), Maps.LIST[0])
 		return
 	if SoldiersDemo.requested():  # debug builds: soldiers/soldiers_demo.gd
+		SoldiersDemo.apply_options()
 		LoadingScreen.go.call_deferred(get_tree(), Maps.for_mode(SoldiersDemo.requested_map(), Maps.COMBAT))
 		return
 

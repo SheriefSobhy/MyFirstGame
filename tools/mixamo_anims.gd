@@ -60,6 +60,28 @@ const HOSTAGE_SET := {
 	"run": ["Running", true, "", "Rifle Walk", ""],
 	"death": ["Dying", false, ""],
 }
+## The third-person player (tps_character.gd) on the soldier's mesh: the
+## rifle locomotion set (lower body, blended by velocity), the upper-body
+## clips (aim, reload, grenade toss) and the pistol's. special "inplace": a
+## one-shot clip whose root motion is removed (the jump: the game moves the
+## body, the clip only bends the legs; the hips never rise above rest).
+const PLAYER_SET := {
+	"aim": ["Rifle Aiming Idle", true, ""],
+	"walk": ["Rifle Walk", true, ""],
+	"walk_back": ["Walk Backward", true, ""],
+	"walk_left": ["Walk Left", true, ""],
+	"walk_right": ["Walk Right", true, ""],
+	"run": ["Rifle Run", true, ""],
+	"crouch": ["Idle Crouching", true, ""],
+	"crouch_walk": ["Crouched Walking", true, ""],
+	"jump": ["Rifle Jump", false, "inplace"],
+	"reload": ["Reloading", false, ""],
+	"grenade": ["Toss Grenade", false, ""],
+	"pistol_idle": ["Pistol Idle", true, ""],
+	"pistol_walk": ["Pistol Walk", true, ""],
+	"death": ["Dying", false, ""],
+	"hit": ["Hit Reaction", false, ""],
+}
 const CHARACTERS := {
 	"zombie": ZOMBIE_SET,
 	"runner": ZOMBIE_SET,
@@ -67,9 +89,10 @@ const CHARACTERS := {
 	"exploder": ZOMBIE_SET,
 	"soldier": SOLDIER_SET,
 	"hostage": HOSTAGE_SET,
+	"player": PLAYER_SET,
 }
 ## Characters that reuse another one's mesh (id -> mesh id).
-const MESH_OF := {"hostage": "exploder"}
+const MESH_OF := {"hostage": "exploder", "player": "soldier"}
 
 var _sources := {}  # file -> {skel: Skeleton3D, anim: Animation, path: String}
 
@@ -100,7 +123,7 @@ func _initialize() -> void:
 			if src.is_empty():
 				failed = true
 				continue
-			var a := _retarget(src, skel, def[1], def[2] == "pose")
+			var a := _retarget(src, skel, def[1], def[2] == "pose", def[2] == "inplace")
 			lib.add_animation(anim_name, a)
 			print("%s %-10s %5.2f s  %3d tracks  ground %.2f m/s %s  %d steps" % [id, anim_name, a.length, a.get_track_count(), a.get_meta("ground_speed", 0.0), a.get_meta("ground_dir", Vector2.ZERO), a.get_meta("steps", 0)])
 			if anim_name == "attack":
@@ -172,7 +195,7 @@ static func _strip(bone: String) -> String:
 	return bone
 
 
-func _retarget(src: Dictionary, dst: Skeleton3D, loop: bool, pose: bool) -> Animation:
+func _retarget(src: Dictionary, dst: Skeleton3D, loop: bool, pose: bool, inplace := false) -> Animation:
 	var sk: Skeleton3D = src.skel
 	var anim: Animation = src.anim
 	var tracks: Dictionary = src.tracks
@@ -256,7 +279,9 @@ func _retarget(src: Dictionary, dst: Skeleton3D, loop: bool, pose: bool) -> Anim
 		out.set_meta("ground_dir", d2.normalized() if d2.length() > 0.01 else Vector2.ZERO)
 	for f in frames:
 		var off := hip_offsets[f]
-		if loop:
+		if inplace:
+			off = Vector3(0.0, minf(off.y - hip_offsets[0].y, 0.0), 0.0)
+		elif loop:
 			var k := float(f) / maxf(frames - 1, 1)
 			off -= hip_offsets[0].lerp(hip_offsets[0] + drift, k) * Vector3(1, 0, 1)
 		out.position_track_insert_key(pos_t, minf(f / FPS, length), dst.get_bone_rest(hips).origin + off)
