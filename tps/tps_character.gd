@@ -428,6 +428,8 @@ func _beam() -> MeshInstance3D:
 # --- Every frame -------------------------------------------------------------------
 
 func _on_skeleton_updated() -> void:
+	if not skel.is_inside_tree():
+		return  # a scene change removes it while the last update is queued
 	var xf := skel.global_transform
 	for b: String in POSED_BONES:
 		posed[b] = xf * skel.get_bone_global_pose(skel.find_bone(b)).origin

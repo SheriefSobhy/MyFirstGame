@@ -359,3 +359,14 @@ func _prewarm_soldier_fx() -> void:
 		await get_tree().process_frame
 	for mi in warm:
 		mi.queue_free()
+
+
+# Combat only fields soldiers: nothing else to load up front.
+func _prewarm_kinds() -> Array:
+	return ["soldier"]
+
+
+func _prewarm_sounds() -> void:
+	super._prewarm_sounds()
+	Synth.radio()
+	Synth.radio_alert()

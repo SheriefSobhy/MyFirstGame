@@ -53,6 +53,10 @@ const Grenade := preload("res://effects/grenade.gd")
 const Tutorial := preload("res://tutorial.gd")
 const AutoQuality := preload("res://auto_quality.gd")
 const Atmosphere := preload("res://atmosphere.gd")
+const Synth := preload("res://effects/synth_sounds.gd")
+## High on phones: the 3D scene at this share of the screen resolution (still
+## well above Medium's 0.6) and cheaper soft shadows. Computers keep 1.0.
+const PHONE_HIGH_SCALE := 0.8
 
 enum Phase { FIGHT, BREAK, OVER }
 
@@ -602,14 +606,16 @@ func _apply_quality() -> void:
 			environment.glow_enabled = false
 			flash_light.visible = false
 		_:
-			vp.scaling_3d_scale = 1.0
+			var phone := Settings.is_phone()
+			vp.scaling_3d_scale = PHONE_HIGH_SCALE if phone else 1.0
 			vp.mesh_lod_threshold = 1.0
 			sun.shadow_enabled = true
 			sun.directional_shadow_max_distance = 30.0
 			RenderingServer.directional_shadow_atlas_set_size(
 					ProjectSettings.get_setting("rendering/lights_and_shadows/directional_shadow/size"), true)
 			RenderingServer.directional_soft_shadow_filter_set_quality(
-					ProjectSettings.get_setting("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality"))
+					RenderingServer.SHADOW_QUALITY_SOFT_LOW if phone
+					else ProjectSettings.get_setting("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality"))
 			environment.fog_enabled = true
 			environment.glow_enabled = true
 			flash_light.visible = true
@@ -642,10 +648,10 @@ func _prewarm_effects() -> void:
 	var grenade_model := Grenade.build_model()
 	add_child(grenade_model)
 	warm.append(grenade_model)
-	# Every enemy type (models, colours and glow), outside the enemy group.
-	for kind: String in EnemyTypes.TYPES:
-		if kind == "normal":
-			continue
+	_prewarm_sounds()
+	# Every enemy type this mode uses (models, colours and glow), outside the
+	# enemy group. This also loads them for good (enemy_types.gd model_scene).
+	for kind: String in _prewarm_kinds():
 		var e: Node3D = ENEMY_SCENE.instantiate()
 		e.kind = kind
 		e.silent = true
@@ -681,6 +687,24 @@ func _prewarm_effects() -> void:
 	hud.feedback.prewarm(false)
 	for node in warm:
 		node.queue_free()
+
+
+# The enemy types to load before the match starts.
+func _prewarm_kinds() -> Array:
+	return EnemyTypes.TYPES.keys()
+
+
+# The sounds made in code (effects/synth_sounds.gd) are built sample by
+# sample the first time they are asked for: the shot's room tail alone took
+# ~20 ms on a PC, in the middle of the first shot. Build them while loading.
+func _prewarm_sounds() -> void:
+	Synth.gun_tail(player.acoustics)
+	Synth.hit_tick()
+	Synth.headshot()
+	Synth.kill()
+	Synth.heartbeat()
+	Synth.powerup()
+	Synth.bullet_whizz()
 
 
 # Dying: a revive is offered first while there is one left this match

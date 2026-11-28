@@ -65,15 +65,30 @@ const MODEL_DIR := "res://assets/models/enemies/"
 ## triangles with 256 / 512 / 1024 px textures.
 const LODS := ["low", "med", "high"]
 
+# Loaded models and animation libraries are kept here for the rest of the
+# run. A plain load() lets Godot drop them when the last enemy of a type is
+# freed, and the next spawn then reads the file and uploads its textures
+# again (a 15-50 ms hitch on a PC, several times that on a phone).
+static var _models := {}
+static var _libraries := {}
 
-## The model for a type at a graphics quality (loaded once, then cached by
-## Godot). Only the level in use is loaded.
+
+## The model for a type at a graphics quality (loaded once). Only the levels
+## in use are loaded; main.gd _prewarm_effects loads them while the map loads.
 static func model_scene(kind: String, quality: int) -> PackedScene:
-	return load("%s%s_%s.glb" % [MODEL_DIR, TYPES[kind].mesh, LODS[clampi(quality, 0, 2)]])
+	var path := "%s%s_%s.glb" % [MODEL_DIR, TYPES[kind].mesh, LODS[clampi(quality, 0, 2)]]
+	if not _models.has(path):
+		_models[path] = load(path)
+	return _models[path]
 
 
 static func anim_library(kind: String) -> AnimationLibrary:
-	return load("%s%s_anims.res" % [MODEL_DIR, TYPES[kind].mesh])
+	var path := "%s%s_anims.res" % [MODEL_DIR, TYPES[kind].mesh]
+	if not _libraries.has(path):
+		_libraries[path] = load(path)
+	return _libraries[path]
+
+
 
 # Animation sets (names in the libraries made by tools/mixamo_anims.gd).
 const ZOMBIE_ANIMS := {"walk": "walk", "attack": "attack", "death": "death", "idle": "idle"}
