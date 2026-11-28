@@ -127,6 +127,10 @@ const CAM_FOLLOW := 18.0       # 1/s, the pivot's position lag
 const CAM_SWAP := 8.0          # 1/s, shoulder swap slide
 const CAM_RADIUS := 0.2        # m, the camera's collision sphere
 const CAM_RETURN := 5.0        # 1/s, back out after a wall (pulling in is instant)
+## Pitch limits in third person and in every sight / scope view (degrees,
+## PUBG-like): the shoulder camera never swings under or over the character.
+const PITCH_UP := 70.0
+const PITCH_DOWN := 75.0
 const CAM_MIN_DISTANCE := 0.35 # closer than this the character is hidden
 const CAM_MASK := 1            # what the camera can't go through (enemies excluded)
 ## Camera Tuning sliders: key -> [label, min, max, default, unit].
@@ -160,3 +164,26 @@ const SPREAD := 0.6
 const FLASH_ENERGY := 0.8
 const FLASH_RANGE := 1.8
 const FLASH_TIME := 0.03
+
+# --- Sight view (aiming down the sights in third person) --------------------------
+
+## PUBG way: the camera moves to the character's eyes (player.gd ADS_TIME)
+## and the body's own gun is placed in front of them exactly as the
+## first-person gun would be (player.gd sight_transform: line-up, sway,
+## breathing, recoil, real size), so iron sights / red dot / scope line up at
+## the screen centre. The arms stay (two-bone IK onto the gun); the head,
+## helmet and backpack hide. Eyes: this far up / forward of the Head bone
+## (skeleton space at rest, metres).
+const EYE_OFFSET := Vector3(0.0, 0.095, 0.1)
+## The head and gear hide (and the gloves show) past this sight blend.
+const SIGHT_HIDE := 0.3
+## The pistol's high-detail gloves (assets/models/arms/gloves_<lod>.glb,
+## build_gloves.py: 2K colour + normal map) are skinned onto the body's hands
+## in the sight view, pushed this far out along the normals to cover them.
+const GLOVES := "res://assets/models/arms/gloves_%s.glb"
+const GLOVE_GROW := 0.0015
+## Eye to grip (m) in the sight view where it differs from the first-person
+## ads_distance, per hold: handguns at arm's length (isosceles stance; at the
+## first-person 0.4 m the elbows came up beside the camera). The gun moves
+## along the view line, so the sights stay on the centre.
+const SIGHT_GRIP := {"handgun": 0.36, "pistol": 0.36}

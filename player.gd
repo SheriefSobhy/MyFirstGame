@@ -57,6 +57,7 @@ const Grenade := preload("res://effects/grenade.gd")
 const TpsCharacter := preload("res://tps/tps_character.gd")
 const TpsCamera := preload("res://tps/tps_camera.gd")
 const TpsCfg := preload("res://tps/tps_config.gd")
+const Sounds := preload("res://effects/synth_sounds.gd")
 
 const WALK_SPEED := 5.0
 const RUN_SPEED := 8.5
@@ -132,8 +133,12 @@ const ASSIST_OVER_MARGIN := 1.3  # x the enemy's radius counts as "on" it
 const ASSIST_MASK := 3           # walls and props hide enemies from the assist
 
 # Aiming down the sights.
-const ADS_TIME := 0.18          # seconds to raise the sights / lower them again
+const ADS_TIME := 0.15          # seconds to raise the sights / lower them again
 const ADS_MOVE_SCALE := 0.6     # walking speed while aiming
+# Recoil settle vs. the player's own looking: no settle until the view has
+# been left alone this long (s); smaller moves (rad) don't count.
+const LOOK_SETTLE_WAIT := 0.25
+const LOOK_SETTLE_DEADZONE := 0.0004
 const ADS_SWAY := 0.3           # sway and bob left while aiming (1 = all)
 const ADS_SIGHT_DROP := 0.002   # iron sights sit this far (m, view space) below the screen centre
 
@@ -182,6 +187,7 @@ var _reserve: Array[int] = []    # spare rounds (-1 = unlimited)
 var _views: Array[Node3D] = []   # first-person models, weapon_view.gd (only the current one is shown)
 var _muzzles: Array[Vector3] = []
 var _ads_positions: Array[Vector3] = []  # WeaponSway position that centres the sights
+var sight_points: Array[Vector3] = []    # per weapon: the sight (gun space) before the red dot
 
 # Countdown timers (in seconds), ticked down every frame.
 var _fire_cooldown := 0.0
@@ -192,11 +198,18 @@ var _trigger_ready := true   # semi-auto: the trigger was released since the las
 var _reload_queued := false  # reload pressed while pumping / cycling the bolt
 var _switching := false
 var _switch_target := 0       # the weapon being switched to
-var _aim_wanted := false     # right mouse held, or the touch AIM button toggled on
+var _aim_wanted := false     # aim toggled on (AIM tap / right mouse tap)
 var _aiming := false         # aiming with any weapon (sights or scope)
 var _scoped := false         # aiming with the sniper scope (overlay shown)
-var _ads := 0.0              # 0 = gun at the hip, 1 = sights centred
+var _ads := 0.0              # 0 = gun at the hip, 1 = sights centred (also the TPP sight blend)
 var _ads_tween: Tween
+var _climb := 0.0            # recoil climb the player has not pulled back yet (rad)
+var _quiet := 0.0            # s since the last shot (the climb settles after RECOIL_DELAY)
+var _look_quiet := 10.0      # s since the player last moved the view (no settle meanwhile)
+var _aim_breath_t := 0.0     # clock for the breathing sway while aiming
+var _tail_player: AudioStreamPlayer  # the gunshot's room tail (second layer)
+var acoustics := "open"      # "open" (yard, town) or "indoor" (warehouse): the tail
+var _showing_all := false    # every gun model shown for the GPU prewarm (show_all_view_models)
 var _spread := 0.0           # extra spread from sustained fire (degrees)
 var _weapon_tween: Tween     # reload / switch / pump animation
 var _sound_tween: Tween      # reload sounds
@@ -302,7 +315,7 @@ func _target_fov(aiming: bool) -> float:
 	var w := current_weapon()
 	if w.sight == "scope":
 		return w.zoom_fov
-	return lerpf(_base_fov(), w.ads_fov, TpsCfg.AIM_FOV_SHARE) if third_person else w.ads_fov
+	return w.ads_fov  # third person's aim is the first-person sight view too
 
 
 func _snap_fov() -> void:
@@ -345,7 +358,7 @@ func set_third_person(on: bool) -> void:
 		if on:
 			_tps.show_weapon(weapon_index)
 			_tps_cam.reset()
-	view_model.visible = not on and not _scoped
+	_update_view_visibility()
 	if not on:
 		camera.position = Vector3.ZERO
 	_place_flash()
@@ -406,6 +419,7 @@ func _add_view_model(w: Dictionary) -> void:
 		var aabb: AABB = view.aabb
 		sight = WeaponModel.top_at(view.model, aabb, aabb.position.x + aabb.size.x * w.sight_at)
 		sight.z = 0.0
+	sight_points.append(sight)  # the third-person copy adds its own red dot here
 	var drop: float = w.get("ads_drop", ADS_SIGHT_DROP)
 	if w.sight == "red_dot":
 		sight = WeaponModel.add_red_dot(view, sight, 1.0)
@@ -446,9 +460,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_released("grenade"):
 		throw_grenade()
 	elif event.is_action_pressed("aim"):
-		_aim_wanted = true
-	elif event.is_action_released("aim"):
-		_aim_wanted = false
+		toggle_aim()  # tap to aim, tap again to stop (no hold mode)
 	elif event.is_action_pressed("shoulder_swap"):
 		swap_shoulder()
 	else:
@@ -468,6 +480,9 @@ func _process(delta: float) -> void:
 	if want_aim != _aiming:
 		_set_aiming(want_aim)
 	_update_feel(delta)
+	_update_climb(delta)
+	_clamp_pitch()  # also when the mode / aim changes the limits
+	_update_view_visibility()
 	if third_person:
 		_tps_cam.update(self, delta)
 	_throw_cooldown -= delta
@@ -527,6 +542,37 @@ func _physics_process(delta: float) -> void:
 	_update_aim_assist(delta)
 
 
+## The climb the player did not pull back settles once the shooting stops.
+func _update_climb(delta: float) -> void:
+	_quiet += delta
+	_look_quiet += delta
+	# Never while the player is moving the view (it would fight the thumb).
+	if _climb <= 0.0 or _quiet < Weapons.RECOIL_DELAY or _look_quiet < LOOK_SETTLE_WAIT or is_dead:
+		return
+	var back := _climb * (1.0 - exp(-current_weapon().recoil_settle * delta))
+	var lim := pitch_limits()
+	head.rotation.x = clampf(head.rotation.x - back, lim.x, lim.y)
+	_climb -= back
+
+
+## The view's pitch range (rad): third person and every sight / scope view
+## keep PUBG-like limits (the shoulder camera never flips over the body).
+func pitch_limits() -> Vector2:
+	if third_person or _aiming:
+		return Vector2(-deg_to_rad(TpsCfg.PITCH_DOWN), deg_to_rad(TpsCfg.PITCH_UP))
+	return Vector2(deg_to_rad(-89.0), deg_to_rad(89.0))
+
+
+func _clamp_pitch() -> void:
+	var lim := pitch_limits()
+	head.rotation.x = clampf(head.rotation.x, lim.x, lim.y)
+
+
+## Recoil multiplier: less while aiming and while crouched.
+func _recoil_scale() -> float:
+	return (Weapons.RECOIL_AIM if _aiming else 1.0) * (Weapons.RECOIL_CROUCH if _crouching else 1.0)
+
+
 ## Rotate the view by a mouse/finger movement in pixels.
 ## Turns the body left/right and tilts the head up/down. Slower while scoped.
 ## Scaled by the look sensitivity from the settings screen. With aim assist
@@ -536,8 +582,19 @@ func look(relative: Vector2, from_touch := false) -> void:
 	if from_touch and _assist_over != null and aim_assist_active():
 		relative *= ASSIST_SLOW
 	rotate_y(-relative.x * MOUSE_SENSITIVITY)
-	head.rotate_x(-relative.y * MOUSE_SENSITIVITY)
-	head.rotation.x = clampf(head.rotation.x, deg_to_rad(-89.0), deg_to_rad(89.0))
+	# Set, not rotated: a big step can never wrap past the limit (flip over).
+	head.rotation.x -= relative.y * MOUSE_SENSITIVITY
+	_clamp_pitch()
+	# The recoil climb only settles what the player hasn't dealt with: pulling
+	# down pays it off, looking up (or around) means they want the view where
+	# it is, so the settle is dropped / cut; it also waits while they look.
+	var moved := relative * MOUSE_SENSITIVITY
+	if moved.length() > LOOK_SETTLE_DEADZONE:
+		_look_quiet = 0.0
+		if moved.y < 0.0:
+			_climb = 0.0
+		else:
+			_climb = maxf(0.0, _climb - moved.y - absf(moved.x) * 0.5)
 	_sway = (_sway + relative).limit_length(60.0)
 
 
@@ -640,6 +697,14 @@ func shoot() -> void:
 	_flash_timer = TpsCfg.FLASH_TIME if third_person else FLASH_TIME
 	shoot_sound.pitch_scale = w.shot_pitch * randf_range(0.95, 1.05)
 	shoot_sound.play()
+	# Second layer: the room's tail (open echo outdoors, short reverb indoors).
+	if _tail_player == null:
+		_tail_player = AudioStreamPlayer.new()
+		_tail_player.volume_db = -5.0
+		add_child(_tail_player)
+	_tail_player.stream = Sounds.gun_tail(acoustics)
+	_tail_player.pitch_scale = randf_range(0.96, 1.04)
+	_tail_player.play()
 	_recoil = minf(_recoil + w.recoil, maxf(1.5, w.recoil))
 	if w.get("recoil_spring", false):
 		_recoil = w.recoil  # each shot snaps to the full kick, the spring brings it back
@@ -696,7 +761,17 @@ func shoot() -> void:
 			enemy_hit.emit(target, h.damage, h.point, h.headshot, killed)
 
 	# The view climbs a little (after the bullets left, so they go where you aimed).
-	head.rotation.x = minf(head.rotation.x + deg_to_rad(w.view_kick), deg_to_rad(89.0))
+	# PUBG-style recoil: the view climbs, drifts sideways a little at random.
+	# The climb is "owed" until the player pulls it back (look() pays it off);
+	# whatever is left eases back once the shooting stops (_update_climb).
+	var scale := _recoil_scale()
+	var before := head.rotation.x
+	head.rotation.x = minf(before + deg_to_rad(w.view_kick) * scale, pitch_limits().y)
+	_climb += maxf(head.rotation.x - before, 0.0)  # only what really climbed
+	# Sideways drift turns the body (a yaw on the pitched Head would tilt the
+	# view and pile up as a hidden offset between the view and the body).
+	rotate_y(deg_to_rad(randf_range(-1.0, 1.0) * w.recoil_drift * scale))
+	_quiet = 0.0
 
 
 ## Where bullets start: the camera; in third person the point on the
@@ -929,9 +1004,8 @@ func _show_weapon(index: int) -> void:
 	shoot_sound.volume_db = w.shot_volume_db
 	_spread = 0.0
 	var set_name: String = w.get("arms", "arms")
-	for k: String in _arms_sets:
-		_arms_sets[k].visible = k == set_name
 	arms = _arms_sets[set_name]
+	_update_view_visibility()
 	arms.set_targets(_view().right_target, _view().left_target)
 	if _tps != null:
 		_tps.show_weapon(index)
@@ -972,11 +1046,44 @@ func _set_aiming(on: bool) -> void:
 		_scoped = scoped
 		# The gun and arms would block the scope view.
 		weapon_sway.visible = not scoped
-		view_model.visible = not scoped and not third_person
-		if _tps != null and not scoped:
-			_tps.set_body_visible(third_person)
 		scope_changed.emit(scoped)
+	_update_view_visibility()
 	aim_changed.emit(on, "tpp" if third_person and not scope else w.sight)
+
+
+## Aiming down the sights (not the scope). First person: the view model's
+## gun and arms come to the centre. Third person (PUBG way): the camera moves
+## to the body's eyes (sight_blend) and the body's own gun, arms and gloved
+## hands are the picture (tps_rig.gd places the gun with sight_transform()).
+func _sight_view() -> bool:
+	return _aiming and not _scoped
+
+
+## The first-person view model (gun + arms): first person only, not scoped.
+func _update_view_visibility() -> void:
+	if _showing_all:
+		return
+	view_model.visible = not _scoped and not third_person
+	for k: String in _arms_sets:
+		_arms_sets[k].visible = k == _current_arms_name()
+
+
+## The third-person sight view's gun holder transform in the camera's space:
+## the first-person sight line-up (ads position, sway, breathing, recoil) at
+## real size, so the body's gun sits exactly where the first-person one would
+## look (barrel +X of the holder along the view).
+func sight_transform() -> Transform3D:
+	var view := _view()
+	return weapon_sway.transform * weapon_recoil.transform * gun_holder.transform * view.transform
+
+
+func _current_arms_name() -> String:
+	return current_weapon().get("arms", "arms")
+
+
+## 0 = shoulder camera (third person), 1 = at the eye, looking down the sights.
+func sight_blend() -> float:
+	return _ads if third_person else 0.0
 
 
 # --- Aim assist (touch only) ------------------------------------------------
@@ -1072,7 +1179,8 @@ func _turn_towards(target: Vector3, amount: float) -> void:
 	var yaw := atan2(local.x, -local.z)
 	var pitch := atan2(local.y, Vector2(local.x, local.z).length())
 	rotate_y(-yaw * amount)
-	head.rotation.x = clampf(head.rotation.x + pitch * amount, deg_to_rad(-89.0), deg_to_rad(89.0))
+	head.rotation.x += pitch * amount
+	_clamp_pitch()
 
 
 # --- Pickups ----------------------------------------------------------------
@@ -1242,6 +1350,7 @@ func _emit_ammo() -> void:
 ## Shows every gun model for a moment so their shaders compile while the
 ## level loads (see main.gd), then goes back to the current one.
 func show_all_view_models(on: bool) -> void:
+	_showing_all = on  # the per-frame view visibility (_update_view_visibility) waits
 	for i in _views.size():
 		_views[i].visible = on or i == weapon_index
 	var current: Node3D = arms
@@ -1551,6 +1660,9 @@ func _update_feel(delta: float) -> void:
 			+ SPRINT_POS * sprint
 	var turn := (HIP_TURN * (1.0 - _ads) + SPRINT_TURN * sprint) * (PI / 180.0)
 	weapon_sway.rotation = Vector3(_sway.y * 0.002, _sway.x * 0.002, -_sway.x * 0.001) * steady + turn
+	# Breathing while aiming: a slow drift of the sights (the sniper's most).
+	_aim_breath_t += delta
+	weapon_sway.rotation.x += sin(_aim_breath_t * 1.7) * deg_to_rad(w.get("aim_breath", 0.3)) * _ads
 	# Breathing while standing (less when aiming) and a roll with each step.
 	var breath: float = w.get("breath", 0.0)
 	if breath > 0.0:

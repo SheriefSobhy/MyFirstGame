@@ -66,6 +66,15 @@ extends RefCounted
 ##  recoil_back, recoil_pitch   kick per unit of recoil (default RECOIL_BACK / RECOIL_PITCH)
 ##  holster         [position, rotation in degrees] of WeaponReload when switched out / in
 ##  reload_sounds entries may end with "empty": only played when reloading an empty gun
+##  recoil_drift    random sideways climb per shot, degrees (the player pulls it back)
+##  recoil_settle   how fast the climb the player did not pull back eases away, 1/s
+##  aim_breath      breathing sway while aiming, degrees (the sniper sways most)
+
+## Recoil scale while aiming down the sights / crouching (the view climbs less).
+const RECOIL_AIM := 0.6
+const RECOIL_CROUCH := 0.75
+## Seconds after the last shot before the climb starts to settle.
+const RECOIL_DELAY := 0.15
 
 const LIST := [
 	{
@@ -122,6 +131,9 @@ const LIST := [
 		"shot_pitch": 1.0,
 		"recoil": 1.0,
 		"view_kick": 0.4,
+		"recoil_drift": 0.5,   # deg per shot, random sideways climb
+		"recoil_settle": 6,   # per second, the climb the player did not pull back eases away
+		"aim_breath": 0.3,   # deg, breathing sway while aiming
 		"shake": 0.25,
 		"flash_size": 0.6,
 		"zoom_fov": 0.0,
@@ -170,6 +182,9 @@ const LIST := [
 		"shot_pitch": 1.0,
 		"recoil": 0.45,
 		"view_kick": 0.12,
+		"recoil_drift": 0.3,   # deg per shot, random sideways climb
+		"recoil_settle": 8,   # per second, the climb the player did not pull back eases away
+		"aim_breath": 0.3,   # deg, breathing sway while aiming
 		"shake": 0.15,
 		"flash_size": 1.3,
 		"zoom_fov": 0.0,
@@ -221,6 +236,9 @@ const LIST := [
 		"shot_pitch": 1.0,
 		"recoil": 1.8,
 		"view_kick": 1.5,
+		"recoil_drift": 1.0,   # deg per shot, random sideways climb
+		"recoil_settle": 3,   # per second, the climb the player did not pull back eases away
+		"aim_breath": 0.4,   # deg, breathing sway while aiming
 		"shake": 0.6,
 		"flash_size": 1.9,
 		"zoom_fov": 0.0,
@@ -270,6 +288,9 @@ const LIST := [
 		"shot_pitch": 1.0,
 		"recoil": 2.2,
 		"view_kick": 2.0,
+		"recoil_drift": 0.6,   # deg per shot, random sideways climb
+		"recoil_settle": 3,   # per second, the climb the player did not pull back eases away
+		"aim_breath": 1.2,   # deg, breathing sway while aiming
 		"shake": 0.8,
 		"flash_size": 1.7,
 		"zoom_fov": 18.0,
@@ -319,6 +340,9 @@ const LIST := [
 		"shot_pitch": 1.05,
 		"recoil": 0.3,
 		"view_kick": 0.08,
+		"recoil_drift": 0.3,   # deg per shot, random sideways climb
+		"recoil_settle": 8,   # per second, the climb the player did not pull back eases away
+		"aim_breath": 0.3,   # deg, breathing sway while aiming
 		"shake": 0.1,
 		"flash_size": 1.0,
 		"zoom_fov": 0.0,
@@ -368,6 +392,9 @@ const LIST := [
 		"shot_pitch": 1.0,
 		"recoil": 0.9,
 		"view_kick": 0.45,
+		"recoil_drift": 0.5,   # deg per shot, random sideways climb
+		"recoil_settle": 6,   # per second, the climb the player did not pull back eases away
+		"aim_breath": 0.4,   # deg, breathing sway while aiming
 		"shake": 0.3,
 		"flash_size": 1.5,
 		"zoom_fov": 0.0,
@@ -419,6 +446,9 @@ const LIST := [
 		"shot_pitch": 0.88,
 		"recoil": 0.7,
 		"view_kick": 0.3,
+		"recoil_drift": 0.4,   # deg per shot, random sideways climb
+		"recoil_settle": 5,   # per second, the climb the player did not pull back eases away
+		"aim_breath": 0.4,   # deg, breathing sway while aiming
 		"shake": 0.3,
 		"flash_size": 1.6,
 		"zoom_fov": 0.0,
@@ -469,6 +499,9 @@ const LIST := [
 		"shot_pitch": 1.0,
 		"recoil": 2.0,
 		"view_kick": 2.2,
+		"recoil_drift": 0.8,   # deg per shot, random sideways climb
+		"recoil_settle": 4,   # per second, the climb the player did not pull back eases away
+		"aim_breath": 0.4,   # deg, breathing sway while aiming
 		"shake": 0.5,
 		"flash_size": 1.4,
 		"zoom_fov": 0.0,

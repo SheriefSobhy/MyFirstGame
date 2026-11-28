@@ -87,6 +87,9 @@ var _tracer_head := 0.0              # m flown by the streak's front
 var _tracer_age := 0.0
 var _shots := 0                      # since the weapon came out (tracer every Nth)
 var _body_visible := true
+var _head_gear: Array[Node3D] = []   # helmet, backpack: hidden in the sight view
+var _gloves: Array[Node3D] = []      # high-detail gloves: shown in the sight view
+var _sight_look := false
 var aim_point := Vector3.ZERO
 ## Bone positions (world) with the rig applied: the modified pose only
 ## exists during skeleton_updated, so it is read there (feet, hands; tests).
@@ -132,8 +135,10 @@ func setup(p: Node3D) -> void:
 	_tilt = Node3D.new()
 	_tilt.name = "ReloadTilt"
 	add_child(_tilt)
-	for w: Dictionary in Weapons.LIST:
-		_add_gun(w, maxi(q - 1, 0))
+	# The first-person detail level: the sight view shows these guns up close.
+	for i in Weapons.LIST.size():
+		_add_gun(Weapons.LIST[i], q, i)
+	_add_gloves(q)
 	_tracer = _beam()
 
 
@@ -167,7 +172,7 @@ func _add_gear() -> void:
 	helmet.radial_segments = 16
 	helmet.rings = 4
 	helmet.material = _mat(Cfg.HELMET_COLOR, 0.5)
-	_attach("Head", helmet, Vector3(0.0, 0.1, 0.01), Vector3(0.92, 0.8, 1.02))
+	_head_gear.append(_attach("Head", helmet, Vector3(0.0, 0.1, 0.01), Vector3(0.92, 0.8, 1.02)))
 	_add_backpack()
 	var band := CylinderMesh.new()
 	band.top_radius = 0.058
@@ -193,12 +198,13 @@ func _add_backpack() -> void:
 	b.bone_name = "Spine2"
 	skel.add_child(b)
 	b.add_child(pack)
+	_head_gear.append(pack)
 	var rest := skel.get_bone_global_rest(skel.find_bone("Spine2"))
 	var at := Transform3D(Basis(Vector3.RIGHT, -deg_to_rad(Cfg.PACK_TILT)), rest.origin + Cfg.PACK_OFFSET)
 	pack.transform = rest.affine_inverse() * at
 
 
-func _attach(bone: String, mesh: Mesh, at: Vector3, scale: Vector3) -> void:
+func _attach(bone: String, mesh: Mesh, at: Vector3, scale: Vector3) -> MeshInstance3D:
 	var b := BoneAttachment3D.new()
 	b.name = "Gear_" + bone
 	b.bone_name = bone
@@ -208,11 +214,50 @@ func _attach(bone: String, mesh: Mesh, at: Vector3, scale: Vector3) -> void:
 	mi.position = at
 	mi.scale = scale
 	b.add_child(mi)
+	return mi
+
+
+# The pistol's high-detail gloves (sharp up close in the sight view), skinned
+# onto this skeleton by bone name: same source mesh, so they sit on the body's
+# hands, grown a little along the normals to cover them. Shown only in the
+# sight view.
+func _add_gloves(q: int) -> void:
+	var lod: String = ["med", "med", "high"][clampi(q, 0, 2)]
+	var src: Node3D = load(Cfg.GLOVES % lod).instantiate()
+	for mi: MeshInstance3D in src.find_children("*", "MeshInstance3D", true, false):
+		mi.get_parent().remove_child(mi)
+		mi.owner = null
+		skel.add_child(mi)
+		mi.transform = Transform3D.IDENTITY
+		mi.skeleton = NodePath("..")
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.custom_aabb = AABB(Vector3(-3, -3, -3), Vector3(6, 6, 6))
+		for s in mi.mesh.get_surface_count():
+			var m := (mi.get_active_material(s) as BaseMaterial3D).duplicate() as BaseMaterial3D
+			m.albedo_color = m.albedo_color * Cfg.TINT
+			m.grow = true
+			m.grow_amount = Cfg.GLOVE_GROW
+			mi.set_surface_override_material(s, m)
+		mi.visible = false
+		_gloves.append(mi)
+	src.free()
+
+
+## Sight view: head, helmet and backpack hidden (the rig collapses the head
+## bone), the gloves on.
+func _set_sight_look(on: bool) -> void:
+	if on == _sight_look:
+		return
+	_sight_look = on
+	for n: Node3D in _head_gear:
+		n.visible = not on
+	for g: Node3D in _gloves:
+		g.visible = on
 
 
 # --- Guns ------------------------------------------------------------------------
 
-func _add_gun(w: Dictionary, quality: int) -> void:
+func _add_gun(w: Dictionary, quality: int, index: int) -> void:
 	var holder := Node3D.new()
 	holder.name = "Gun_" + str(w.view_model)
 	holder.top_level = true
@@ -221,6 +266,8 @@ func _add_gun(w: Dictionary, quality: int) -> void:
 	var view: Node3D = WeaponView.new()
 	holder.add_child(view)
 	view.setup(w, quality)
+	if w.sight == "red_dot" and index < player.sight_points.size():
+		WeaponModel.add_red_dot(view, player.sight_points[index], 1.0)
 	var m := Node3D.new()
 	m.name = "Muzzle"
 	m.position = view.tip
@@ -384,6 +431,7 @@ func _on_skeleton_updated() -> void:
 	var xf := skel.global_transform
 	for b: String in POSED_BONES:
 		posed[b] = xf * skel.get_bone_global_pose(skel.find_bone(b)).origin
+	posed["Eye"] = rig.eye
 
 
 func _process(delta: float) -> void:
@@ -589,9 +637,25 @@ func _update_upper(delta: float, dead: bool) -> void:
 	rig.upper_hips = hips
 	rig.lower = _lower
 	rig.recoil = player.recoil_amount()
+	# Sight view: the gun goes where the first-person one would be (its own
+	# recoil and sway are in sight_transform, so the shoulder kick fades out).
+	var sight: float = 0.0 if dead else player.sight_blend()
+	rig.sight = sight
+	rig.camera = player.camera
+	rig.sight_local = Transform3D(Basis(), Vector3(0.0, 0.0, sight_pull(w))) * player.sight_transform()
+	rig.recoil *= 1.0 - sight
+	_set_sight_look(sight > Cfg.SIGHT_HIDE)
 	rig.gun_aim = _weights.gun
 	rig.follow_hand = follow if _weights.gun < 0.999 or _grenade != "" else rig.follow_hand
 	rig.ik = {"Right": _weights.Right, "Left": _weights.Left}
+
+
+## Sight view: how far (m, + = towards the eye) the gun sits from where the
+## first-person line-up puts it (Cfg.SIGHT_GRIP per hold).
+static func sight_pull(w: Dictionary) -> float:
+	if not Cfg.SIGHT_GRIP.has(w.hold):
+		return 0.0
+	return float(w.ads_distance) - float(Cfg.SIGHT_GRIP[w.hold])
 
 
 func _set_legs(state: String) -> void:

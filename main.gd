@@ -139,6 +139,8 @@ func _ready() -> void:
 	if DisplayServer.is_touchscreen_available():
 		max_enemies = PHONE_MAX_ENEMIES
 	atmosphere = Atmosphere.attach(self, map_id, environment, sun)
+	# The gunshot's room tail: short and dry indoors, a long echo outside.
+	player.acoustics = "indoor" if "warehouse" in map_id else "open"
 	_apply_quality()
 	Settings.changed.connect(_apply_quality)
 	_prewarm_effects()

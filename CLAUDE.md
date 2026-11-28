@@ -392,7 +392,16 @@ switches live (pause menu Settings). Every number: `tps/tps_config.gd`.
 - `tps_camera.gd`: PUBG-style, 1.6 m behind, 0.35 m above Head, 0.45 m to the
   shoulder side, FOV 70 (keeps yaw / pitch / shake): close (feet below the screen),
   left of the crosshair. Lagged pivot, sphere cast (enemies excluded),
-  shoulder swap (V / touch SWAP), AIM closer; sniper scope is first person.
+  shoulder swap (V / touch SWAP); sniper scope from the body's eyes.
+- Sight view (AIM, PUBG way): the camera glides (ADS_TIME 0.15 s) to the
+  body's eyes (`posed.Eye`, Head bone + `EYE_OFFSET`); the rig puts the body's
+  gun at `camera * player.sight_transform()` (the first-person line-up, sway,
+  recoil at real size; handguns at `SIGHT_GRIP`), arms IK onto it (forearm
+  twist, collarbone reach). Head collapsed (bone scale in the rig), helmet +
+  backpack hidden, the pistol's 2K gloves skinned onto the hands. Pitch is
+  clamped to `PITCH_UP` / `PITCH_DOWN` in TPP and every sight view.
+- Recoil settle (`player._update_climb`) waits while the player looks; looking
+  up cancels it, pulling down pays it off.
 - Shots: `player.shot_origin()` (crosshair ray point nearest the head), then
   `_fire_ray` checks muzzle -> hit point and hits whatever blocks the gun.
   Muzzle flash is reparented onto the body's gun; tracers, casings from it.

@@ -71,6 +71,10 @@ const SHOT_DAMAGE := 8
 const SHOT_HIT_CHANCE := 0.75     # standing still at close range
 const SHOT_MOVING_PENALTY := 0.3  # less likely to hit a moving player
 const SHOT_RANGE := 40.0
+const SHOT_UNIT_SIZE := 7.0        # m: full volume at this distance, quieter further out (inverse falloff)
+const SHOT_MAX_DISTANCE := 120.0   # m: silent beyond this
+const WHIZZ_RANGE := 1.1           # m: a missed shot this close to the player whizzes past
+const Sounds := preload("res://effects/synth_sounds.gd")
 const SHOT_TIME := 0.5            # length of the shoot pose after firing
 const TRACER_TIME := 0.08
 const RIFLE_LENGTH := 0.8         # m, the soldier's rifle
@@ -1029,9 +1033,30 @@ func _fire() -> void:
 		if hit.collider == _player:
 			_player.take_damage(SHOT_DAMAGE)
 	_show_tracer(from, end)
-	_sfx.stream = SOLDIER_SHOT
-	_sfx.pitch_scale = randf_range(0.95, 1.05)
-	_sfx.play()
+	# Positional: quieter the further away the shooter is. A shot that passes
+	# close to the player (and misses) whizzes past.
+	_play_3d(SOLDIER_SHOT, from, 1.0)
+	if hit.is_empty() or hit.collider != _player:
+		var head := _player.global_position + Vector3.UP * 1.3
+		var near := Geometry3D.get_closest_point_to_segment(head, from, end)
+		if near.distance_to(head) < WHIZZ_RANGE:
+			_play_3d(Sounds.bullet_whizz(), near, 0.8)
+
+
+## A one-off positional sound at a point in the world (freed when it ends).
+func _play_3d(stream: AudioStream, at: Vector3, pitch: float) -> void:
+	var scene := get_tree().current_scene
+	if scene == null:
+		return
+	var p := AudioStreamPlayer3D.new()
+	p.stream = stream
+	p.unit_size = SHOT_UNIT_SIZE
+	p.max_distance = SHOT_MAX_DISTANCE
+	p.pitch_scale = pitch * randf_range(0.95, 1.05)
+	scene.add_child(p)
+	p.global_position = at
+	p.finished.connect(p.queue_free)
+	p.play()
 
 
 # A rifle in the right hand (held at its grip), with a marker at the muzzle,
