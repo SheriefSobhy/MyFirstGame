@@ -66,6 +66,7 @@ var _anim_scale := 1.0
 var _leg_offset := 0.0               # rad, legs' yaw - body's (+ = left)
 var _leg_turning := false
 var _air_time := 0.0
+var _land_left := 0.0                # s of the landing knee bend still to play
 var _last_yaw := 0.0
 ## The rifle stance's chest yaw from the aim (skeleton yaw, + = left: the
 ## Mixamo aim turns it right), from the aim clip; picks the gait.
@@ -88,7 +89,8 @@ var _tracer_age := 0.0
 var _shots := 0                      # since the weapon came out (tracer every Nth)
 var _body_visible := true
 var _head_gear: Array[Node3D] = []   # helmet, backpack: hidden in the sight view
-var _gloves: Array[Node3D] = []      # high-detail gloves: shown in the sight view
+var _sight_arms: Array[Node3D] = []  # high-detail arms: shown in the sight view
+var _bodies: Array = []              # [mesh instance, full mesh, mesh without arms]
 var _sight_look := false
 var aim_point := Vector3.ZERO
 ## Bone positions (world) with the rig applied: the modified pose only
@@ -138,7 +140,7 @@ func setup(p: Node3D) -> void:
 	# The first-person detail level: the sight view shows these guns up close.
 	for i in Weapons.LIST.size():
 		_add_gun(Weapons.LIST[i], q, i)
-	_add_gloves(q)
+	_add_sight_arms(q)
 	_tracer = _beam()
 
 
@@ -171,7 +173,7 @@ func _add_gear() -> void:
 	helmet.is_hemisphere = true
 	helmet.radial_segments = 16
 	helmet.rings = 4
-	helmet.material = _mat(Cfg.HELMET_COLOR, 0.5)
+	helmet.material = _mat(Cfg.HELMET_COLOR, 0.82)  # matte paint, no plastic shine
 	_head_gear.append(_attach("Head", helmet, Vector3(0.0, 0.1, 0.01), Vector3(0.92, 0.8, 1.02)))
 	_add_backpack()
 	var band := CylinderMesh.new()
@@ -201,7 +203,7 @@ func _add_backpack() -> void:
 	_head_gear.append(pack)
 	var rest := skel.get_bone_global_rest(skel.find_bone("Spine2"))
 	var at := Transform3D(Basis(Vector3.RIGHT, -deg_to_rad(Cfg.PACK_TILT)), rest.origin + Cfg.PACK_OFFSET)
-	pack.transform = rest.affine_inverse() * at
+	pack.transform = rest.affine_inverse() * at.scaled_local(Vector3.ONE * Cfg.PACK_SIZE)
 
 
 func _attach(bone: String, mesh: Mesh, at: Vector3, scale: Vector3) -> MeshInstance3D:
@@ -217,42 +219,97 @@ func _attach(bone: String, mesh: Mesh, at: Vector3, scale: Vector3) -> MeshInsta
 	return mi
 
 
-# The pistol's high-detail gloves (sharp up close in the sight view), skinned
-# onto this skeleton by bone name: same source mesh, so they sit on the body's
-# hands, grown a little along the normals to cover them. Shown only in the
-# sight view.
-func _add_gloves(q: int) -> void:
-	var lod: String = ["med", "med", "high"][clampi(q, 0, 2)]
-	var src: Node3D = load(Cfg.GLOVES % lod).instantiate()
+# The first-person arms (assets/models/arms/arms_<lod>.glb, build_arms.py:
+# their own 2K / 1K colour and normal map, so the sleeves and hands are sharp
+# up close), skinned onto this skeleton by bone name: same source mesh, so
+# they sit exactly where the body's arms are. Shown only in the sight view,
+# with the body's own (low resolution) arm faces taken out, so nothing
+# intersects.
+func _add_sight_arms(q: int) -> void:
+	for mi: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		if mi.skin != null and mi.mesh is ArrayMesh:
+			_bodies.append([mi, mi.mesh, _without_arms(mi.mesh, mi.skin)])
+	var lod: String = Types.LODS[clampi(q, 0, 2)]
+	var src: Node3D = load(Cfg.SIGHT_ARMS % lod).instantiate()
 	for mi: MeshInstance3D in src.find_children("*", "MeshInstance3D", true, false):
 		mi.get_parent().remove_child(mi)
 		mi.owner = null
 		skel.add_child(mi)
 		mi.transform = Transform3D.IDENTITY
 		mi.skeleton = NodePath("..")
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.custom_aabb = AABB(Vector3(-3, -3, -3), Vector3(6, 6, 6))
 		for s in mi.mesh.get_surface_count():
 			var m := (mi.get_active_material(s) as BaseMaterial3D).duplicate() as BaseMaterial3D
 			m.albedo_color = m.albedo_color * Cfg.TINT
-			m.grow = true
-			m.grow_amount = Cfg.GLOVE_GROW
 			mi.set_surface_override_material(s, m)
 		mi.visible = false
-		_gloves.append(mi)
+		_sight_arms.append(mi)
 	src.free()
 
 
+# A copy of a body mesh without the triangles skinned to the arms (all three
+# vertices mostly on upper arm / forearm / hand bones, the same rule
+# build_arms.py uses to cut the arms out).
+func _without_arms(mesh: ArrayMesh, skin: Skin) -> ArrayMesh:
+	var arm_binds := {}
+	for i in skin.get_bind_count():
+		var bone := String(skin.get_bind_name(i))
+		if bone == "":
+			bone = skel.get_bone_name(skin.get_bind_bone(i))
+		for prefix: String in ["LeftArm", "LeftForeArm", "LeftHand", "RightArm", "RightForeArm", "RightHand"]:
+			if bone.begins_with(prefix):
+				arm_binds[i] = true
+	var out := ArrayMesh.new()
+	for s in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(s)
+		var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+		var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		var count: int = (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+		var per := bones.size() / maxi(count, 1)
+		var on_arm := PackedByteArray()
+		on_arm.resize(count)
+		for v in count:
+			var w := 0.0
+			for k in per:
+				if arm_binds.has(bones[v * per + k]):
+					w += weights[v * per + k]
+			on_arm[v] = 1 if w > 0.5 else 0
+		var kept := PackedInt32Array()
+		for t in range(0, indices.size(), 3):
+			if on_arm[indices[t]] + on_arm[indices[t + 1]] + on_arm[indices[t + 2]] < 3:
+				kept.append(indices[t])
+				kept.append(indices[t + 1])
+				kept.append(indices[t + 2])
+		arrays[Mesh.ARRAY_INDEX] = kept
+		var flags := mesh.surface_get_format(s) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)
+		out.surface_set_material(out.get_surface_count() - 1, mesh.surface_get_material(s))
+	return out
+
+
 ## Sight view: head, helmet and backpack hidden (the rig collapses the head
-## bone), the gloves on.
+## bone), the high-detail arms on in place of the body's.
 func _set_sight_look(on: bool) -> void:
 	if on == _sight_look:
 		return
 	_sight_look = on
 	for n: Node3D in _head_gear:
 		n.visible = not on
-	for g: Node3D in _gloves:
+	for b: Array in _bodies:
+		_swap_mesh(b[0], b[2] if on else b[1])
+	for g: Node3D in _sight_arms:
 		g.visible = on
+
+
+# Changing the mesh drops the per-surface overrides (the tint): put them back.
+func _swap_mesh(mi: MeshInstance3D, mesh: Mesh) -> void:
+	var mats: Array[Material] = []
+	for s in mi.get_surface_override_material_count():
+		mats.append(mi.get_surface_override_material(s))
+	mi.mesh = mesh
+	for s in mi.get_surface_override_material_count():
+		mi.set_surface_override_material(s, mats[s])
 
 
 # --- Guns ------------------------------------------------------------------------
@@ -461,6 +518,9 @@ func _update_legs(delta: float, dead: bool) -> void:
 	var local := Vector2(v.dot(b.x), v.dot(-b.z))
 	var speed := local.length()
 	var on_floor: bool = player.is_on_floor()
+	_land_left = maxf(_land_left - delta, 0.0)
+	if on_floor and _air_time > Cfg.LAND_AIR and not player.is_aiming():
+		_land_left = Cfg.LAND_TIME  # (not while aiming: the sight view follows the head)
 	_air_time = 0.0 if on_floor else _air_time + delta
 	var crouch: bool = player.is_crouching()
 	var moving := speed > 0.3 and on_floor
@@ -479,7 +539,7 @@ func _update_legs(delta: float, dead: bool) -> void:
 		legs = "death"
 	elif _air_time > Cfg.AIR_DELAY:
 		legs = "air"
-	elif crouch:
+	elif crouch or (_land_left > 0.0 and not moving):
 		legs = "crouch"
 	elif moving:
 		var back_yaw := wrapf(along + PI, -PI, PI)
@@ -493,7 +553,9 @@ func _update_legs(delta: float, dead: bool) -> void:
 			_gait = "fwd" if df < db + Cfg.GAIT_HYSTERESIS else "back"
 		legs = _gait
 		want = along if _gait == "fwd" else back_yaw
-		_run_mix = lerpf(_run_mix, smoothstep(Cfg.WALK_RUN.x, Cfg.WALK_RUN.y, speed), k)
+		var run_target := smoothstep(Cfg.WALK_RUN.x, Cfg.WALK_RUN.y, speed)
+		# Setting off: start at this speed's mix, not the one it stopped with.
+		_run_mix = run_target if _legs != "fwd" and _legs != "back" else lerpf(_run_mix, run_target, k)
 		var run_rate := clampf(speed / _clip_speed.run, Cfg.RUN_RATE.x, Cfg.RUN_RATE.y)
 		if _gait == "fwd":
 			tree.set(&"parameters/fwd/blend_amount", _run_mix)

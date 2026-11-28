@@ -398,7 +398,8 @@ switches live (pause menu Settings). Every number: `tps/tps_config.gd`.
   gun at `camera * player.sight_transform()` (the first-person line-up, sway,
   recoil at real size; handguns at `SIGHT_GRIP`), arms IK onto it (forearm
   twist, collarbone reach). Head collapsed (bone scale in the rig), helmet +
-  backpack hidden, the pistol's 2K gloves skinned onto the hands. Pitch is
+  backpack hidden, the body's arm faces swapped for the first-person arms
+  (`arms_<lod>`, own 2K textures) skinned onto the same skeleton. Pitch is
   clamped to `PITCH_UP` / `PITCH_DOWN` in TPP and every sight view.
 - Recoil settle (`player._update_climb`) waits while the player looks; looking
   up cancels it, pulling down pays it off.

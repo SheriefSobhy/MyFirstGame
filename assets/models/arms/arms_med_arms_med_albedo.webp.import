@@ -2,12 +2,15 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://58w45ai18pal"
+uid="uid://5qipyrpj2wgd"
 path.s3tc="res://.godot/imported/arms_med_arms_med_albedo.webp-9d6b5b1f1d108e37eddf84448c65b627.s3tc.ctex"
 path.etc2="res://.godot/imported/arms_med_arms_med_albedo.webp-9d6b5b1f1d108e37eddf84448c65b627.etc2.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
+}
+generator_parameters={
+"md5": "26eb8b86c35b0c853c6673140f656270"
 }
 
 [deps]

@@ -282,9 +282,9 @@ func _test_aim_and_scope() -> void:
 	var want: float = w.ads_fov
 	check(player.is_aiming() and d < 0.03 and absf(cam.fov - want) < 0.5 and body.is_body_visible() and not player.view_model.visible,
 			"AIM: sight view at the body's eyes (%.3f m), fov %.0f, the body's own gun and arms (no first-person model)" % [d, cam.fov])
-	check(not body._head_gear[0].visible and not body._head_gear[1].visible and body._gloves.size() > 0 and body._gloves[0].visible
+	check(not body._head_gear[0].visible and not body._head_gear[1].visible and body._sight_arms.size() > 0 and body._sight_arms[0].visible
 			and body.skel.get_bone_pose_scale(body.skel.find_bone("Head")).x > 0.5,
-			"sight view: helmet and backpack hidden, high-detail gloves on (head collapsed only in the rig's pass)")
+			"sight view: helmet and backpack hidden, high-detail arms on (head collapsed only in the rig's pass)")
 	check(hud.crosshair.visible, "crosshair stays while aiming in third person")
 	await _shot("3_aim")
 	await _test_sight_view_all()
@@ -292,7 +292,7 @@ func _test_aim_and_scope() -> void:
 	await seconds(0.6)
 	player._aim_wanted = false
 	await seconds(0.4)
-	check(body._head_gear[0].visible and not body._gloves[0].visible, "out of the sight view: helmet back, gloves off")
+	check(body._head_gear[0].visible and not body._sight_arms[0].visible, "out of the sight view: helmet back, sight arms off")
 	player.give_weapon(_index_of("Sniper"))
 	player.switch_to(_index_of("Sniper"))
 	await seconds(0.6)

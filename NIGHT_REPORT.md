@@ -37,3 +37,18 @@ Before and after are the same on PC (within noise). What I found: draw calls are
 **Size:** none. **Memory:** the enemy models now stay in memory for the session (a few MB of textures).
 **Risk:** the phone High scale makes High slightly softer; set `PHONE_HIGH_SCALE` in `main.gd` to 1.0 to undo. Not measured on a phone.
 **Tests:** enemies 89/0, game_loop 61/0, maps 102/0, soldiers 205/0.
+
+## Task 2: Player character (TPP and sight view)
+
+**Changed**
+- **Sleeves re-baked** (`tools/blender/build_arms.py`): 2048 / 1024 / 512 px (was 1024 / 512 / 256). The blurry blocky camo is replaced by a crisp digital camo generated in 3D (no seams), in a similar grey-green palette. The normal map keeps the folds and adds a fine weave. This applies to the first-person arms too.
+- **Sight view in TPP** now uses those arms: the body's low-res arm faces are removed while aiming and the arms are skinned onto the same skeleton. This replaces the pistol-glove overlay, and the white shards where glove and sleeve intersected are gone.
+- **Backpack**: lowered, pulled against the back, stood more upright and shrunk 8% (it floated behind and reached head height). Helmet made matte.
+- **Transitions**: setting off no longer starts in the previous run pose; a short knee bend on landing (not while aiming); gait cross-fade 0.22 -> 0.26 s.
+
+**Screenshots** (`builds/night/`): sleeve `t2/sleeve_compare.png` (left before, right after); sight view `before/tps_test/tps_sight_ak.png` vs `t2/tps_test/tps_sight_ak.png`; backpack `before/tps/run_front.png` vs `t2/tps/run_front.png`, `before/tps/idle_game.png` vs `t2/tps/idle_game.png`.
+
+**Size:** arm assets about +1 MB in the repo, about +3.5 MB of imported texture in the APK. **Perf:** TPP setup does a one-off mesh filter (a few ms); the sight view draws 6k arm triangles instead of 4k glove triangles on High.
+**Not changed:** the pistol's first-person gloves with their plain green sleeve (your earlier design), and the soldier body texture itself, so the torso keeps its finer, lighter camo.
+**Risk / check:** the backpack position and the landing bend are judged from stills; look at them in motion. The turning-on-the-spot behaviour was left as it was.
+**Tests:** tps 108/0 (one check updated: sight arms instead of gloves), weapons 225/0.

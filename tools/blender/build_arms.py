@@ -6,8 +6,11 @@ Writes assets/models/arms/arms_<lod>.glb (high / med / low):
   - the skeleton trimmed to the spine, shoulders, arms and fingers, bone
     names without the "mixamorig:" prefix (Godot poses it with IK, fp_arms.gd);
   - the arm UV islands re-packed into their own square and baked from the
-    4K body textures: colour (1024 / 512 / 256 px) and normal map (half
+    4K body textures: colour (2048 / 1024 / 512 px) and normal map (half
     that, High and Medium only), so the arms get the whole texture;
+  - the sleeves' own camo (blurry blocks up close) is replaced by a crisp
+    digital camo generated in 3D (no UV seams), keeping the folds of the
+    source normal map with a fine weave on top;
   - decimated to LODS triangles.
 
     blender -b --factory-startup --python tools/blender/build_arms.py [-- --preview <dir>]
@@ -23,9 +26,15 @@ import bpy
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SRC = os.path.join(ROOT, "art_source", "mixamo", "soldier.fbx")
 OUT = os.path.join(ROOT, "assets", "models", "arms")
-BAKE_SIZE = 1024
+BAKE_SIZE = 2048
+# Digital camo for the sleeves: block size (m), blob scale, and the four
+# tones (linear), close to the soldier's own grey-green pattern.
+CAMO_BLOCK = 0.0065
+CAMO_SCALE = 21.0
+CAMO_TONES = [(0.036, 0.040, 0.028), (0.092, 0.098, 0.068), (0.185, 0.186, 0.135), (0.30, 0.285, 0.215)]
+CAMO_STEPS = [0.0, 0.43, 0.505, 0.58]
 # name, triangles, colour size, normal map
-LODS = [("high", 6000, 1024, True), ("med", 3000, 512, True), ("low", 1500, 256, False)]
+LODS = [("high", 6000, 2048, True), ("med", 3000, 1024, True), ("low", 1500, 512, False)]
 
 ARM_BONES = ("LeftArm", "LeftForeArm", "LeftHand", "RightArm", "RightForeArm", "RightHand")
 KEEP_BONES = ("Hips", "Spine", "Spine1", "Spine2", "LeftShoulder", "RightShoulder") + ARM_BONES
@@ -87,6 +96,69 @@ def trim_skeleton(arm):
     bpy.ops.object.mode_set(mode="OBJECT")
 
 
+def sleeve_camo(mat):
+    """Sleeve material for the bake: crisp digital camo in place of the
+    source texture. Object coordinates are snapped to CAMO_BLOCK cubes and a
+    noise picks one of CAMO_TONES per block; a fine noise adds fabric grain
+    and a weave bump on top of the source normal map (the folds)."""
+    nt = mat.node_tree
+    bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    snap = nt.nodes.new("ShaderNodeVectorMath")
+    snap.operation = "SNAP"
+    snap.inputs[1].default_value = (CAMO_BLOCK, CAMO_BLOCK, CAMO_BLOCK)
+    nt.links.new(tc.outputs["Object"], snap.inputs[0])
+    stretch = nt.nodes.new("ShaderNodeVectorMath")  # blobs wider than tall
+    stretch.operation = "MULTIPLY"
+    stretch.inputs[1].default_value = (0.75, 1.0, 1.35)
+    nt.links.new(snap.outputs[0], stretch.inputs[0])
+    blobs = nt.nodes.new("ShaderNodeTexNoise")
+    blobs.inputs["Scale"].default_value = CAMO_SCALE
+    blobs.inputs["Detail"].default_value = 2.5
+    blobs.inputs["Roughness"].default_value = 0.6
+    nt.links.new(stretch.outputs[0], blobs.inputs["Vector"])
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.interpolation = "CONSTANT"
+    els = ramp.color_ramp.elements
+    while len(els) < len(CAMO_TONES):
+        els.new(0.5)
+    for i, el in enumerate(els):
+        el.position = CAMO_STEPS[i]
+        el.color = (*CAMO_TONES[i], 1.0)
+    nt.links.new(blobs.outputs["Fac"], ramp.inputs["Fac"])
+    grain = nt.nodes.new("ShaderNodeTexNoise")
+    grain.inputs["Scale"].default_value = 320.0
+    grain.inputs["Detail"].default_value = 3.0
+    nt.links.new(tc.outputs["Object"], grain.inputs["Vector"])
+    shade = nt.nodes.new("ShaderNodeMapRange")
+    shade.inputs["From Min"].default_value = 0.35
+    shade.inputs["From Max"].default_value = 0.65
+    shade.inputs["To Min"].default_value = 0.86
+    shade.inputs["To Max"].default_value = 1.12
+    nt.links.new(grain.outputs["Fac"], shade.inputs["Value"])
+    comb = nt.nodes.new("ShaderNodeCombineColor")
+    for i in range(3):
+        nt.links.new(shade.outputs[0], comb.inputs[i])
+    mul = nt.nodes.new("ShaderNodeMix")
+    mul.data_type = "RGBA"
+    mul.blend_type = "MULTIPLY"
+    mul.inputs["Factor"].default_value = 1.0
+    nt.links.new(ramp.outputs["Color"], mul.inputs[6])
+    nt.links.new(comb.outputs[0], mul.inputs[7])
+    for link in list(bsdf.inputs["Base Color"].links):
+        nt.links.remove(link)
+    nt.links.new(mul.outputs[2], bsdf.inputs["Base Color"])
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.3
+    bump.inputs["Distance"].default_value = 0.0015
+    nt.links.new(grain.outputs["Fac"], bump.inputs["Height"])
+    folds = list(bsdf.inputs["Normal"].links)
+    if folds:
+        nt.links.new(folds[0].from_socket, bump.inputs["Normal"])
+        nt.links.remove(folds[0])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+
+
 def bake(body):
     """New UV with the arm islands packed into 0..1; bakes colour and normal
     from the original materials into it. Returns (colour, normal) images."""
@@ -107,7 +179,7 @@ def bake(body):
     nrm = bpy.data.images.new("arms_normal", BAKE_SIZE, BAKE_SIZE, alpha=False)
     nrm.colorspace_settings.name = "Non-Color"
     targets = []
-    for mat in me.materials:
+    for index, mat in enumerate(me.materials):
         nt = mat.node_tree
         # Sample the source textures with the original UV.
         uvn = nt.nodes.new("ShaderNodeUVMap")
@@ -115,6 +187,8 @@ def bake(body):
         for n in nt.nodes:
             if n.type == "TEX_IMAGE":
                 nt.links.new(uvn.outputs["UV"], n.inputs["Vector"])
+        if index == 0:  # the sleeves (1 is the gloves and gear)
+            sleeve_camo(mat)
         t = nt.nodes.new("ShaderNodeTexImage")
         nt.nodes.active = t
         targets.append(t)
@@ -122,7 +196,7 @@ def bake(body):
     sc.render.engine = "CYCLES"
     sc.cycles.device = "CPU"
     sc.cycles.samples = 4
-    sc.render.bake.margin = 8
+    sc.render.bake.margin = 16
     bpy.ops.object.select_all(action="DESELECT")
     body.select_set(True)
     bpy.context.view_layer.objects.active = body
