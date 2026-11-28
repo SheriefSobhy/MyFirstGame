@@ -164,3 +164,15 @@ const REGEN_DELAY := 4.0        # s without damage before health comes back
 const REGEN_RATE := 15.0        # health per second
 const INDICATOR_TIME := 1.3     # s a damage direction arrow stays on screen
 const INDICATOR_RADIUS := 150.0 # px from the screen centre
+
+# --- Dropped weapons (soldiers/weapon_drop.gd) ---------------------------------
+## What a soldier carries (and drops when killed): view_model -> weight. Guns
+## the player hasn't unlocked yet are not carried.
+const DROP_GUNS := {"ak": 6.0, "smg": 2.0, "rifle": 2.0}
+## Rounds on a dead soldier's gun, as a share of its magazine (min, max).
+const DROP_AMMO := Vector2(0.25, 0.5)
+const DROP_LIFETIME := 30.0    # s on the ground, then gone
+const DROP_BLINK := 5.0        # blinks for the last seconds
+const DROP_RADIUS := 1.1       # m: walking this close picks it up
+const DROP_DELAY := 0.6        # s after landing before it can be taken
+const DROP_RING := Color(1.0, 0.82, 0.35, 0.55)

@@ -21,6 +21,8 @@ const SOLDIER_SCENE := preload("res://soldiers/tactical_soldier.tscn")
 const TacticalSoldier := preload("res://soldiers/tactical_soldier.gd")
 const DamageIndicator := preload("res://soldiers/damage_indicator.gd")
 const SoldiersDemo := preload("res://soldiers/soldiers_demo.gd")
+const WeaponDrop := preload("res://soldiers/weapon_drop.gd")
+const Weapons := preload("res://weapon_stats.gd")
 const MapList := preload("res://maps.gd")
 ## Combat has its own music (every map and mission), not the map's track.
 const COMBAT_TRACK := preload("res://assets/music/combat_the_rush.mp3")
@@ -55,6 +57,7 @@ func _ready() -> void:
 	# the scores are saved under the Combat key from here on.
 	base_map_id = map_id
 	music = COMBAT_TRACK
+	$Enemies.child_entered_tree.connect(_arm_soldier)  # before any soldier spawns
 	super._ready()
 	distant_fire = AudioStreamPlayer.new()
 	distant_fire.name = "DistantFire"
@@ -359,6 +362,64 @@ func _prewarm_soldier_fx() -> void:
 		await get_tree().process_frame
 	for mi in warm:
 		mi.queue_free()
+
+
+# --- Dropped weapons ----------------------------------------------------------
+
+# Every soldier entering the fight (waves and missions): which gun it carries,
+# and what happens to it when the soldier dies.
+func _arm_soldier(node: Node) -> void:
+	if not "carried" in node or not node.has_signal("died") or not node.has_method("hide_gun"):
+		return
+	node.carried = pick_gun()
+	node.died.connect(_drop_weapon.bind(node), CONNECT_ONE_SHOT)
+
+
+## One of Cfg.DROP_GUNS, by weight, among the unlocked ones.
+static func pick_gun() -> String:
+	var total := 0.0
+	var open := {}
+	for gun: String in Cfg.DROP_GUNS:
+		var i := gun_index(gun)
+		if i >= 0 and Progress.is_weapon_unlocked(Weapons.LIST[i].name):
+			open[gun] = Cfg.DROP_GUNS[gun]
+			total += Cfg.DROP_GUNS[gun]
+	var r := randf() * total
+	for gun: String in open:
+		r -= open[gun]
+		if r <= 0.0:
+			return gun
+	return "ak"
+
+
+static func gun_index(view_model: String) -> int:
+	for i in Weapons.LIST.size():
+		if Weapons.LIST[i].view_model == view_model:
+			return i
+	return -1
+
+
+func _drop_weapon(soldier: Node3D) -> void:
+	var index := gun_index(soldier.carried)
+	if index < 0 or not is_inside_tree():
+		return
+	soldier.hide_gun()
+	# On the floor beside the body (not inside a wall).
+	var from := soldier.global_position + Vector3.UP * 1.0
+	var side := soldier.global_basis.x * 0.45
+	var space := get_world_3d().direct_space_state
+	if not space.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + side, 1)).is_empty():
+		side = Vector3.ZERO
+	var down := space.intersect_ray(PhysicsRayQueryParameters3D.create(from + side, from + side + Vector3.DOWN * 4.0, 1))
+	var drop := WeaponDrop.new()
+	drop.player = player
+	drop.index = index
+	var mag: int = Weapons.LIST[index].mag_size
+	drop.rounds = roundi(mag * randf_range(Cfg.DROP_AMMO.x, Cfg.DROP_AMMO.y))
+	drop.lifetime = Cfg.DROP_LIFETIME
+	drop.position = down.position if not down.is_empty() else soldier.global_position
+	add_child.call_deferred(drop)
+
 
 
 # Combat only fields soldiers: nothing else to load up front.

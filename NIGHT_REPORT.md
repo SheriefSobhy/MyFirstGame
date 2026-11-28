@@ -94,3 +94,25 @@ Before and after are the same on PC (within noise). What I found: draw calls are
 **Size / perf:** icons 90 KB; negligible.
 **Check:** that the panel doesn't feel in the way under your thumbs, and that the grenade count is readable on the phone.
 **Tests:** weapons 225/0, economy 99/0, mobile 82/0, touch 37/0, game_loop 61/0, training 92/0, combat_feel 67/0, progression 127/0, tps 108/0, missions 447/0.
+
+## Task 6: Soldiers drop their weapons (Combat only)
+
+**Rules**
+- Soldiers carry an AK (60%), SMG (20%) or Assault Rifle (20%), and only guns you have unlocked. Their behaviour and damage are unchanged; only the model in their hands differs.
+- A killed soldier drops the gun (flat on the floor in a gold ring, 30 s, blinks for the last 5).
+- Walk over a gun you already have: you take its rounds (25-50% of a magazine).
+- Walk over a gun you don't have: it **replaces the gun in your hand**, which is left on the ground with its ammo and stays there. Step off and back to take it again.
+- Pistol and revolver are never given up (the new gun is added instead).
+- No swap while aiming, firing, reloading or switching. No new button, no layout change.
+- Works in Combat waves and missions. Zombies and Training are unchanged. Numbers: `soldiers_config.gd` `DROP_*`.
+
+**Choices I made for you (change if you disagree)**
+- Soldiers carry three gun types; if they all carried AKs, there would never be anything to swap to.
+- Swapping is automatic on walk-over, because you asked for walk-over pickup and no controls change.
+
+**Balance (estimated, not playtested):** a soldier has 4 HP (2 AK body hits), so about 6-12 rounds per kill with misses, against 8-15 rounds on a dropped gun. Collecting every drop roughly breaks even; soldiers spawn 16 m+ away, so collecting means pushing forward.
+**Biggest risk to the fun:** you can swap without meaning to, for example giving up the AK (2 damage) for an SMG (1 damage) while running past a body. It is reversible, but if it annoys you, the fix is to swap only for stronger guns, or to require standing still.
+
+**Screenshot:** `builds/night/t6/drops.png` (new feature, so no "before").
+**Size / perf:** no new assets; one small gun model and ring per drop.
+**Tests:** new `tools/test_drops.gd` 15/0; soldiers 205/0, missions 447/0, enemies 89/0, weapons 225/0.

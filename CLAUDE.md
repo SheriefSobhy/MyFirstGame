@@ -121,6 +121,12 @@ Play → choose a mode (`maps.gd` `MODES`) → choose a map. Both modes on all
   (`soldiers_demo.gd` autopilot, 75 s, FPS report in `files/soldiers_demo.txt`).
 - `test_soldiers` runs all 3 maps (`-- --map town` for one).
 
+- **Dropped weapons** (Combat waves and missions): soldiers carry an AK, SMG
+  or Assault Rifle (`soldiers_config.gd` DROP_*, unlocked ones only) and drop
+  it on death (`soldiers/weapon_drop.gd`). Walking over: ammo if owned, else it
+  replaces the gun in hand, which is left there; handguns are never given up.
+  Test: `test_drops`.
+
 ## Combat missions (`missions/`)
 
 Play → Combat → Waves (the mode above) or Missions → map → 5 slots
@@ -238,7 +244,7 @@ Each test is a SceneTree script that prints PASS/FAIL and exits 1 on failure:
 
 Tests: `test_progression`, `test_economy`, `test_game_loop`, `test_maps`,
 `test_weapons`, `test_combat_feel`, `test_enemies`, `test_mobile`,
-`test_training`, `test_touch`, `test_soldiers`, `test_missions`, `test_tps`, `test_navigation` (run that one with `--fixed-fps 60`). Most accept `-- --shots <folder>`
+`test_training`, `test_touch`, `test_soldiers`, `test_missions`, `test_drops`, `test_tps`, `test_navigation` (run that one with `--fixed-fps 60`). Most accept `-- --shots <folder>`
 (without `--headless`) to save screenshots for a visual check.
 
 - Under a tool script, `Progress` starts empty and saves to

@@ -1280,6 +1280,43 @@ func refill_ammo() -> bool:
 	return added
 
 
+# --- Dropped weapons (Combat, soldiers/weapon_drop.gd) -------------------------
+
+## Adds up to `count` spare rounds for weapon `index`. Returns how many fit
+## (0: full, or that gun has unlimited spare ammo).
+func take_rounds(index: int, count: int) -> int:
+	var most: int = Weapons.LIST[index].max_reserve
+	if is_dead or most < 0 or _reserve[index] < 0:
+		return 0
+	var added := clampi(count, 0, maxi(most - _reserve[index], 0))
+	if added > 0:
+		_reserve[index] += added
+		_emit_ammo()
+	return added
+
+
+## True when the gun in hand can be exchanged without interrupting anything.
+func can_swap_weapon() -> bool:
+	return not is_dead and not _switching and not _aiming and _reload_timer <= 0.0 and _fire_cooldown < -0.2
+
+
+## Takes weapon `index` (with `rounds` loaded and `spare`) in place of the
+## gun in hand. Returns the gun given up ({index, rounds, spare}), or {} when
+## none was: handguns are always kept.
+func swap_in_weapon(index: int, rounds: int, spare: int) -> Dictionary:
+	var old := weapon_index
+	var given := {}
+	if not String(current_weapon().hold) in ["handgun", "pistol"]:
+		given = {"index": old, "rounds": _mag[old], "spare": maxi(_reserve[old], 0)}
+	_owned[index] = true
+	_mag[index] = mini(rounds, mag_size(index))
+	_reserve[index] = -1 if infinite_ammo else mini(spare, maxi(Weapons.LIST[index].max_reserve, 0))
+	switch_to(index)
+	if not given.is_empty():
+		_owned[old] = false
+	return given
+
+
 ## Adds grenades up to MAX_GRENADES. Returns how many were added.
 func add_grenades(count: int) -> int:
 	var added := mini(count, MAX_GRENADES - grenades)

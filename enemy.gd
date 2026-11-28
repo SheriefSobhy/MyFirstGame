@@ -176,6 +176,8 @@ var _setup_done := false
 var _glow_materials: Array[StandardMaterial3D] = []
 var _muzzle: Node3D
 var _gun: Node3D
+## The gun a soldier carries: an assets/models/guns/ name (set before _ready).
+var carried := "ak"
 var _skel: Skeleton3D
 var _hand_r := -1                 # soldier: hand bones (the rifle is aimed along them)
 var _hand_l := -1
@@ -1069,7 +1071,8 @@ func _add_gun() -> void:
 	# it with its grip at the pivot.
 	_gun = Node3D.new()
 	hand.add_child(_gun)
-	var rifle: Node3D = RIFLE_MODEL.instantiate()
+	var model: PackedScene = RIFLE_MODEL if carried == "ak" else load("res://assets/models/guns/%s_low.glb" % carried)
+	var rifle: Node3D = model.instantiate()
 	_gun.add_child(rifle)
 	WeaponModel.no_shadows(rifle)
 	var size := WeaponModel.measure(rifle)
@@ -1218,6 +1221,13 @@ func _explode() -> void:
 	$Model.visible = false  # blown apart
 	Blast.detonate(self, global_position, BLAST_RADIUS, BLAST_ENEMY_DAMAGE,
 			_player, BLAST_RADIUS, BLAST_PLAYER_DAMAGE)
+
+
+## A soldier's gun leaves its hands (Combat drops it as a pickup).
+func hide_gun() -> void:
+	if _gun:
+		_gun.visible = false
+
 
 
 ## True once an exploder has gone off.
