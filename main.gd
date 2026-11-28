@@ -171,6 +171,7 @@ func _connect_player_hud() -> void:
 	player.enemy_hit.connect(hud.feedback.on_enemy_hit)
 	# Aim assist only helps the touch controls.
 	player.touch_active = hud.touch_controls.visible
+	hud.weapon_panel.player = player
 	hud.touch_controls.player = player
 	# The touch Aim button lights up while aiming.
 	player.weapon_changed.connect(func(_name: String) -> void: hud.touch_controls.queue_redraw())

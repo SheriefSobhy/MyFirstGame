@@ -80,3 +80,17 @@ Before and after are the same on PC (within noise). What I found: draw calls are
 **Size:** about +1 MB of imported textures (two new sets, one removed).
 **Check:** the look is a taste call. Judge town on the phone first, as it changed most. Combat soldiers' sight range is unchanged, but with less fog you can now see farther than before.
 **Tests:** maps 102/0, game_loop 61/0, training 92/0.
+
+## Task 5: HUD
+
+**Changed**
+- Crosshair: four thin ticks round an open centre with a dark edge (was a solid 20 px cross).
+- New weapon panel at bottom centre: silhouette, name and ammo of the gun in hand, and a small slot showing the gun SWITCH gives next, with its ammo. Silhouettes are rendered from the real models (`tools/make_weapon_icons.gd`). It is drawn only, not tappable.
+- Ammo / weapon name / grenade count moved from bottom right (where they sat under the touch buttons) into and above the panel. Smaller text and thinner outlines for health, score, wave and cash.
+- No touch button moved. Health stays bottom left.
+
+**Screenshots:** before `builds/night/before/weapons/5_ak_rifle_hip.png`; after `builds/night/t5/hud_1280_touch.png`, `hud_1560_touch.png` (phone width), `hud_1280_left_reload.png` (left-handed, reloading).
+**Also fixed:** one stale check in `test_mobile` (the tutorial switched to the Assault Rifle, which you no longer start with, so five checks failed before tonight's changes).
+**Size / perf:** icons 90 KB; negligible.
+**Check:** that the panel doesn't feel in the way under your thumbs, and that the grenade count is readable on the phone.
+**Tests:** weapons 225/0, economy 99/0, mobile 82/0, touch 37/0, game_loop 61/0, training 92/0, combat_feel 67/0, progression 127/0, tps 108/0, missions 447/0.

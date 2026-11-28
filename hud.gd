@@ -16,6 +16,11 @@ signal main_menu_requested
 signal shop_ready
 
 const CombatFeedback := preload("res://combat_feedback.gd")
+const WeaponPanel := preload("res://ui/weapon_panel.gd")
+## The crosshair: four thin ticks round an open centre (px at 720p).
+const CROSS_GAP := 4.0
+const CROSS_LENGTH := 7.0
+const CROSS_WIDTH := 1.6
 const ShopMenu := preload("res://ui/shop_menu.gd")
 const ReviveScreen := preload("res://ui/revive_screen.gd")
 const Economy := preload("res://economy.gd")
@@ -55,6 +60,9 @@ const BANNER_TIME := 2.2    # seconds the "Wave X" banner stays up
 @onready var retry_button: Button = %RetryButton
 
 var is_game_over := false
+## The weapon slots at the bottom centre (ui/weapon_panel.gd); main.gd sets
+## its player.
+var weapon_panel: WeaponPanel
 ## Hit markers, headshot / kill streak popups, damage numbers and the
 ## low-health effects (combat_feedback.gd). Drawn over the 3D view, under
 ## the touch controls and the rest of the HUD.
@@ -100,6 +108,10 @@ func _ready() -> void:
 	feedback.name = "CombatFeedback"
 	add_child(feedback)
 	move_child(feedback, scope_overlay.get_index() + 1)
+	weapon_panel = WeaponPanel.new()
+	add_child(weapon_panel)
+	move_child(weapon_panel, health_label.get_index())  # under the labels on it
+	crosshair.draw.connect(_draw_crosshair)
 	_build_economy_hud()
 	_build_progress_hud()
 	revive_screen = ReviveScreen.new()
@@ -221,10 +233,10 @@ func end_revive() -> void:
 # it, the armor bar under the health, the SHOP button (bottom middle, during
 # the break), the shop itself and the cash line on the Game Over screen.
 func _build_economy_hud() -> void:
-	cash_label = _hud_label(32, COLOR_CASH)
+	cash_label = _hud_label(24, COLOR_CASH)
 	cash_label.position = Vector2(16, 40)
 	cash_label.text = "$0"
-	_cash_pop = _hud_label(26, COLOR_CASH)
+	_cash_pop = _hud_label(20, COLOR_CASH)
 	_cash_pop.position = Vector2(16, 80)
 	_cash_pop.modulate.a = 0.0
 	_powerup_box = VBoxContainer.new()
@@ -232,7 +244,7 @@ func _build_economy_hud() -> void:
 	_powerup_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_powerup_box)
 	for kind: String in ["double_points", "insta_kill"]:
-		var l := _hud_label(26, Economy.POWERUP_INFO[kind].color)
+		var l := _hud_label(22, Economy.POWERUP_INFO[kind].color)
 		l.visible = false
 		remove_child(l)
 		_powerup_box.add_child(l)
@@ -469,7 +481,7 @@ func _hud_label(font_size: int, color: Color) -> Label:
 	l.add_theme_font_size_override("font_size", font_size)
 	l.add_theme_color_override("font_color", color)
 	l.add_theme_color_override("font_outline_color", Color.BLACK)
-	l.add_theme_constant_override("outline_size", 6)
+	l.add_theme_constant_override("outline_size", 4)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(l)
 	return l
@@ -605,6 +617,8 @@ func show_banner(title: String, sub: String, hold := BANNER_TIME) -> void:
 
 ## reserve = -1 means unlimited spare ammo.
 func set_ammo(ammo: int, reserve: int, reloading: bool) -> void:
+	# Smaller while reloading: it shares the panel with the gun's icon.
+	ammo_label.add_theme_font_size_override("font_size", 18 if reloading else 28)
 	if reloading:
 		ammo_label.text = "Reloading..."
 	else:
@@ -658,6 +672,16 @@ func _update_crosshair() -> void:
 	aim_dot.visible = _aiming and _sight == "iron" and not is_game_over
 
 
+func _draw_crosshair() -> void:
+	var half := CROSS_WIDTH * 0.5
+	for dir: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.DOWN, Vector2.UP]:
+		var along := Rect2(dir * CROSS_GAP, Vector2.ZERO).expand(dir * (CROSS_GAP + CROSS_LENGTH))
+		var tick := along.grow_individual(half if dir.x == 0.0 else 0.0, half if dir.y == 0.0 else 0.0,
+				half if dir.x == 0.0 else 0.0, half if dir.y == 0.0 else 0.0)
+		crosshair.draw_rect(tick.grow(1.0), Color(0, 0, 0, 0.55))  # dark edge: visible on sky and snow
+		crosshair.draw_rect(tick, Color(1, 1, 1, 0.95))
+
+
 ## A short notice in the middle of the screen, e.g. "Picked up Shotgun".
 func show_message(text: String) -> void:
 	message_label.text = text
@@ -677,6 +701,7 @@ func show_game_over(waves: int, kills: int, score: int, best: int, new_best: boo
 	level_up_panel.visible = false  # the Game Over screen shows the level instead
 	game_over_cash_label.text = "Cash earned: $%d" % cash_earned
 	crosshair.visible = false
+	weapon_panel.visible = false
 	scope_overlay.visible = false
 	touch_controls.visible = false
 	aim_dot.visible = false

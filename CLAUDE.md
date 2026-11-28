@@ -20,6 +20,7 @@ A first-person wave-survival shooter in Godot 4.7 (GDScript). Ships to the web
 | Player, weapons, upgrades, skins on the view models | `player.gd`, `weapon_stats.gd`, `weapon_view.gd`, `weapon_model.gd`, `fp_arms.gd`, `effects/casings.gd` (see "First-person weapons") |
 | Enemies | `enemy.gd`, `enemy_types.gd`, models in `assets/models/enemies/` (see "Enemy models") |
 | HUD, pause, Game Over, level-up popup, toasts | `hud.gd` / `hud.tscn`, `combat_feedback.gd`, `touch_controls.gd` |
+| Weapon slot panel (bottom centre) + gun icons | `ui/weapon_panel.gd`; icons `ui/weapon_icons/` from `tools/make_weapon_icons.gd` (re-run after changing a gun model) |
 | First-match tutorial | `tutorial.gd` (added to the HUD by `main.gd`) |
 | Revive ("Watch ad to revive", placeholder ad) | `ui/revive_screen.gd`, `main.gd` `_on_player_died` |
 | Customize Controls (touch layout editor) | `ui/controls_editor.gd` (opened from Settings) |
