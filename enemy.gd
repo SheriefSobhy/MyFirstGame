@@ -114,6 +114,12 @@ const HIT_SOUNDS := [
 	preload("res://assets/sounds/impactPunch_medium_002.ogg"),
 ]
 const RIFLE_MODEL := preload("res://assets/models/guns/ak_low.glb")
+## The other guns a Combat soldier may carry (kept loaded: no hitch on spawn).
+const CARRIED_MODELS := {
+	"ak": RIFLE_MODEL,
+	"smg": preload("res://assets/models/guns/smg_low.glb"),
+	"rifle": preload("res://assets/models/guns/rifle_low.glb"),
+}
 const SOLDIER_SHOT := preload("res://assets/sounds/gunshot_pistol.wav")
 const SOLDIER_WARNING := preload("res://assets/sounds/enemies/soldier_warning.ogg")
 const EXPLODER_BEEP := preload("res://assets/sounds/enemies/exploder_beep.ogg")
@@ -1071,7 +1077,7 @@ func _add_gun() -> void:
 	# it with its grip at the pivot.
 	_gun = Node3D.new()
 	hand.add_child(_gun)
-	var model: PackedScene = RIFLE_MODEL if carried == "ak" else load("res://assets/models/guns/%s_low.glb" % carried)
+	var model: PackedScene = CARRIED_MODELS.get(carried, RIFLE_MODEL)
 	var rifle: Node3D = model.instantiate()
 	_gun.add_child(rifle)
 	WeaponModel.no_shadows(rifle)

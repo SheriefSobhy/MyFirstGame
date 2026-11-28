@@ -13,6 +13,8 @@ const Weapons := preload("res://weapon_stats.gd")
 const Types := preload("res://enemy_types.gd")
 const GROUP := "weapon_drops"
 
+static var _models := {}   # view_model -> PackedScene, kept loaded
+
 var player: CharacterBody3D
 var index := 0          # weapon_stats.gd LIST
 var rounds := 0         # in its magazine
@@ -24,11 +26,17 @@ var _model: Node3D
 var _age := 0.0
 
 
+## The pickup model of a gun (medium detail at most: it lies on the floor).
+static func model_for(view_model: String, quality: int) -> PackedScene:
+	if not _models.has(view_model):
+		_models[view_model] = load("res://assets/models/guns/%s_%s.glb" % [view_model, Types.LODS[mini(quality, 1)]])
+	return _models[view_model]
+
+
 func _ready() -> void:
 	add_to_group(GROUP)
 	var w: Dictionary = Weapons.LIST[index]
-	var lod: String = Types.LODS[mini(Settings.effective_quality(), 1)]
-	_model = load("res://assets/models/guns/%s_%s.glb" % [w.view_model, lod]).instantiate()
+	_model = model_for(w.view_model, Settings.effective_quality()).instantiate()
 	add_child(_model)
 	for mi: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -58,6 +66,11 @@ func set_disarmed() -> void:
 	_armed = false
 
 
+func _in_reach() -> bool:
+	var to := player.global_position - global_position
+	return Vector2(to.x, to.z).length() < Cfg.DROP_RADIUS and absf(to.y) < 1.5
+
+
 func _physics_process(delta: float) -> void:
 	_age += delta
 	if lifetime > 0.0:
@@ -69,9 +82,7 @@ func _physics_process(delta: float) -> void:
 		visible = lifetime > Cfg.DROP_BLINK or fmod(lifetime, 0.4) > 0.15
 	if player == null or player.is_dead:
 		return
-	var to := player.global_position - global_position
-	var near := Vector2(to.x, to.z).length() < Cfg.DROP_RADIUS and absf(to.y) < 1.5
-	if not near:
+	if not _in_reach():
 		_armed = true
 		return
 	if _armed and _age > Cfg.DROP_DELAY:
@@ -90,6 +101,10 @@ func _take() -> void:
 	if not player.can_swap_weapon():
 		return
 	var old: Dictionary = player.swap_in_weapon(index, rounds, spare)
+	# One swap per visit: other new guns underfoot wait until stepped off.
+	for other: Node in get_tree().get_nodes_in_group(GROUP):
+		if other != self and not player.has_weapon(other.index) and other._in_reach():
+			other.set_disarmed()
 	player.message.emit("Picked up %s" % w.name)
 	if not old.is_empty():
 		var left: Node3D = (get_script() as GDScript).new()

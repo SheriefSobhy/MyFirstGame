@@ -58,6 +58,8 @@ func _ready() -> void:
 	base_map_id = map_id
 	music = COMBAT_TRACK
 	$Enemies.child_entered_tree.connect(_arm_soldier)  # before any soldier spawns
+	for gun: String in Cfg.DROP_GUNS:
+		WeaponDrop.model_for(gun, Settings.effective_quality())
 	super._ready()
 	distant_fire = AudioStreamPlayer.new()
 	distant_fire.name = "DistantFire"

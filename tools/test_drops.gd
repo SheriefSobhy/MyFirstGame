@@ -150,6 +150,7 @@ func _run() -> void:
 	check(player.weapon_index == other.index if is_instance_valid(other) else player.weapon_index == smg,
 			"it swaps once the aim is dropped")
 
+
 	# Holding the pistol: kept.
 	for n in _drops():
 		n.free()
@@ -164,6 +165,28 @@ func _run() -> void:
 	await seconds(0.8)
 	check(player.has_weapon(pistol) and player.has_weapon(rifle) and player.weapon_index == rifle and _drops().is_empty(),
 			"the pistol is never given up: the new gun is added")
+
+	# Two new guns in one spot: one swap, not one after the other.
+	for n in _drops():
+		n.free()
+	await _step_to(start)
+	for i in Weapons.LIST.size():
+		player._owned[i] = i == ak or i == pistol
+	player.switch_to(ak)
+	await seconds(0.8)
+	var Drop: GDScript = load("res://soldiers/weapon_drop.gd")
+	for gun in [smg, rifle]:
+		var extra: Node3D = Drop.new()
+		extra.player = player
+		extra.index = gun
+		extra.rounds = 10
+		extra.position = start + Vector3(0, 0, -3.0)
+		main.add_child(extra)
+	await _step_to(start + Vector3(0, 0, -3.0))
+	await seconds(1.5)
+	var new_guns := [smg, rifle].filter(func(i: int) -> bool: return player.has_weapon(i))
+	check(new_guns.size() == 1 and not player.has_weapon(ak) and _drops().size() == 2,
+			"two guns underfoot: one swap only (%d new, %d lying)" % [new_guns.size(), _drops().size()])
 
 	# Soldiers' guns respect unlocks.
 	progress.xp = 0

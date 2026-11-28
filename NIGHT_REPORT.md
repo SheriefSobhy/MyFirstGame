@@ -115,4 +115,5 @@ Before and after are the same on PC (within noise). What I found: draw calls are
 
 **Screenshot:** `builds/night/t6/drops.png` (new feature, so no "before").
 **Size / perf:** no new assets; one small gun model and ring per drop.
-**Tests:** new `tools/test_drops.gd` 15/0; soldiers 205/0, missions 447/0, enemies 89/0, weapons 225/0.
+**Follow-up commit:** carried and dropped gun models are now kept loaded (my first version re-read them per spawn, bringing back a hitch), and two guns lying together now cause only one swap.
+**Tests:** `tools/test_drops.gd` 16/0; soldiers 205/0, missions 447/0, enemies 89/0, weapons 225/0.
