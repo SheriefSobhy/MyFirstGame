@@ -331,6 +331,11 @@ everything: `build_guns.py` -> `assets/models/guns/<id>_high/med/low.glb`
 textures). Colour maps 1024/512/256 px, normal + metal/rough maps half that
 (Low: colour only).
 
+- The Assault Rifle, AK and SMG sources have no textures: `gun_bake.py`
+  (called by build_guns.py) gives each face a surface (steel, aluminium,
+  polymer, rubber, wood, brass), unwraps and bakes colour / metal-rough /
+  normal from ambientCG sets in `art_source/ambientcg/<id>/` (1K JPG).
+  Their material is named "gun": `weapon_skins.gd` lifts skin tints on it.
 - `Camera3D/ViewModel` is scaled 0.5 (`player.gd` VIEW_SCALE) about the eye:
   life-size picture, half the wall clipping. View-space numbers
   (`hip`, `ads_distance`, sway, recoil) are in its unscaled metres.

@@ -52,3 +52,18 @@ Before and after are the same on PC (within noise). What I found: draw calls are
 **Not changed:** the pistol's first-person gloves with their plain green sleeve (your earlier design), and the soldier body texture itself, so the torso keeps its finer, lighter camo.
 **Risk / check:** the backpack position and the landing bend are judged from stills; look at them in motion. The turning-on-the-spot behaviour was left as it was.
 **Tests:** tps 108/0 (one check updated: sight arms instead of gloves), weapons 225/0.
+
+## Task 3: Weapons (AK, Assault Rifle, SMG)
+
+**Changed**
+- New `tools/blender/gun_bake.py` (run by `build_guns.py`): each face gets a surface (blued steel, anodised aluminium, polymer, rubber, varnished wood on the AK, magazine steel, brass), the gun is UV-unwrapped, and colour, metal/roughness and normal maps are baked from CC0 ambientCG textures, with ambient occlusion in the crevices, worn bright edges and rounded edges.
+- Same texture sizes as the LMG (1024 / 512 / 256, other maps half; Low keeps metal/roughness but no normal map, because these guns mix wood and metal).
+- `weapon_skins.gd`: the new textures are dark, so desert and gold barely showed. Skin tints are now scaled by the texture's average brightness on these three guns only; other guns are untouched.
+- The same models are used by pickups, the Training rack, the Armory and the enemy soldiers' rifle.
+- CREDITS.md updated.
+
+**Screenshots:** `builds/night/before/weapons/` vs `builds/night/t3_final/` (`1_assault_rifle`, `4_smg`, `5_ak_rifle`, hip / ADS / side). AK skins: `builds/night/t3_skins/strip2.png` (standard, desert, black, camo, gold). The AK wood in `t3_final` is one step more orange than what shipped.
+**Size:** about 4 MB more imported texture in the APK. **Perf:** same triangle counts; one textured material per gun instead of up to a dozen flat ones, so fewer draw calls.
+**Check:** under desert and gold the AK's wooden furniture stays reddish (the tint multiplies the wood grain). If you want the whole gun repainted, say so.
+**Left behind:** `builds/night/t3/` holds outdated screenshots from this task. A safety check blocked my attempt to clear that folder, so I left it; delete it whenever you like.
+**Tests:** weapons 225/0, progression 127/0, training 92/0, enemies 89/0.

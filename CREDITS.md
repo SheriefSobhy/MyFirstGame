@@ -74,8 +74,20 @@ charging handle, pump, feed cover, cylinder), reduced to three detail levels,
 and textures resized and re-encoded as WebP. The rifle's optic was removed (the
 game adds its own reflex sight), and the revolver's flashlight, red dot and
 loose rounds were removed. The sniper's spec/gloss maps were converted to
-metal/rough. The rifle, AK and SMG models have no textures (flat material
-colours).
+metal/rough. The rifle, AK and SMG models come without textures (flat material
+colours): `tools/blender/gun_bake.py` unwraps them and bakes colour,
+metal/roughness and normal maps (CC0 textures below).
+
+### Gun surface textures: ambientCG (CC0, https://ambientcg.com)
+
+Baked into the Assault Rifle, AK Rifle and SMG textures by
+`tools/blender/gun_bake.py` (the 1K JPG downloads are kept in
+`art_source/ambientcg/`, git-ignored):
+[Metal009](https://ambientcg.com/view?id=Metal009),
+[Metal032](https://ambientcg.com/view?id=Metal032),
+[Plastic010](https://ambientcg.com/view?id=Plastic010),
+[Plastic008](https://ambientcg.com/view?id=Plastic008),
+[Wood027](https://ambientcg.com/view?id=Wood027).
 
 ### Enemies: Adobe Mixamo (https://www.mixamo.com)
 
