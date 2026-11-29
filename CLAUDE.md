@@ -29,6 +29,7 @@ A first-person wave-survival shooter in Godot 4.7 (GDScript). Ships to the web
 | **Persistent progression** | config `progression_config.gd`, state `progress.gd` (autoload `Progress`) |
 | Armory / Achievements screens | `ui/armory_menu.gd`, `ui/achievements_menu.gd` (overlays on the main menu) |
 | Weapon skins (material tint / camo) | `weapon_skins.gd` |
+| **Weapon attachments** (sights, muzzle, grip, mag, stock) | config `attachments_config.gd`, models `attachment_visuals.gd` (see "Attachments") |
 | **Third-person camera** (Settings > Camera: FPP / TPP) | `tps/` (see "Third person") |
 | **Lighting mood** (3 maps, not Training) | config `atmosphere_config.gd`, builder `atmosphere.gd` (created by `main.gd`), shader `effects/light_shaft.gdshader` |
 | Maps list, modes | `maps.gd` (`LIST` for map select, `MODES`, `save_key`, `for_mode`, `TRAINING` for the arena) |
@@ -127,6 +128,41 @@ Play → choose a mode (`maps.gd` `MODES`) → choose a map. Both modes on all
   replaces the gun in hand, which is left there; handguns are never given up.
   Test: `test_drops`.
 
+## Attachments (`attachments_config.gd`)
+
+PUBG-style, every number in `attachments_config.gd` (effects, prices, unlock
+levels, what fits which gun, mount points per gun, drop chances).
+
+- **Owned** once for every gun (`Progress.attachments_owned`), **equipped**
+  per gun and slot (`attachments_equipped`, progress.cfg [armory]). Armory >
+  Attachments tab buys (coins, some need a level) and equips / unequips.
+  `player.gd` reads them in `_ready` (every mode) into `_attach`;
+  `set_attachment()` changes one live (models, sights line-up, magazine).
+- Effects: `player.att_mult(index, key)` (kick, drift, ads_time, sway, mag,
+  reload, hear), `att_volume_db()`, `att_flash()`, `gunshot_noise()` (soldiers'
+  `hear_gunshot(pos, loud)`), `optic()` (sight type, zoom, reticle).
+- Sights: Red Dot / Holo are reflex (look through the glass at a reticle quad
+  on its sight line; `weapon_view.gd` `sight_point` / `sight_window`, no
+  `ads_drop` / `ads_offset`); 2x / 4x / 8x use the full-screen scope view like
+  the Sniper's (`effects/scope_overlay.gdshader` `reticle`, `radius`; the aim
+  signal sends `"scope:<id>"`). A mounted scope hides the Sniper's own (its
+  `scope` part, `build_guns.py`). Third person uses the same views.
+- Models: `tools/blender/build_attachments.bat` -> `assets/models/attachments/
+  attachments.glb`; `attachment_visuals.gd` mounts them (`Att_*` nodes; the
+  Pistol's sight rides its slide, the LMG's its cover; Extended Mag stretches
+  the magazine mesh, the Assault Rifle's mag part is only its floor plate:
+  `mag_plate`). A vertical grip moves the left hand onto it (`foregrip`).
+  Icons: `tools/make_attachment_icons.gd` -> `ui/attachment_icons/` (weapon panel).
+- Bonus unlocks (Combat waves and missions, `soldiers_mode.gd`): a soldier
+  sometimes drops one not owned yet, crates appear on cover spots
+  (`request_crate`); walking over unlocks it, popup, auto-equips if that slot
+  of the gun in hand is empty. Training panel: try any that fits (not saved).
+- In-match panel `ui/attachment_panel.gd`: tap the HUD weapon panel (a `panel`
+  finger role in `touch_controls.gd`; a drag from there still looks) or the
+  pause menu; `hud.open_attachments()`. Owned ones only; saves like the Armory.
+- `test_attachments` (with `-- --shots <dir>`: every sight picture) checks
+  that every reflex sight's reticle is on the screen centre, first and third person.
+
 ## Combat missions (`missions/`)
 
 Play → Combat → Waves (the mode above) or Missions → map → 5 slots
@@ -193,7 +229,7 @@ Best scores stay in `user://save.cfg` (Settings).
   START_WEAPONS / START_PRIMARY); the Assault Rifle is sold in the shop.
 - **Unlocks**: shop weapons by level (SMG 2, Shotgun 3, Revolver 5,
   Sniper 10, LMG 15; AK, Pistol, Assault Rifle from level 1); maps (Town 4, Warehouse 8). Locked items show the level.
-  `Settings.debug_unlock_all` ("Debug: all weapons") gives every weapon and
+  `Settings.debug_unlock_all` ("Debug: all weapons & attachments") gives every weapon and
   unlocks every weapon and map.
 - **Coins**: match end (`match_coins(waves, kills)`), missions, login streak,
   achievements, level-ups. Spent in the Armory.
@@ -244,7 +280,7 @@ Each test is a SceneTree script that prints PASS/FAIL and exits 1 on failure:
 
 Tests: `test_progression`, `test_economy`, `test_game_loop`, `test_maps`,
 `test_weapons`, `test_combat_feel`, `test_enemies`, `test_mobile`,
-`test_training`, `test_touch`, `test_soldiers`, `test_missions`, `test_drops`, `test_tps`, `test_navigation` (run that one with `--fixed-fps 60`). Most accept `-- --shots <folder>`
+`test_training`, `test_touch`, `test_soldiers`, `test_missions`, `test_drops`, `test_tps`, `test_attachments`, `test_navigation` (run that one with `--fixed-fps 60`). Most accept `-- --shots <folder>`
 (without `--headless`) to save screenshots for a visual check.
 
 - Under a tool script, `Progress` starts empty and saves to

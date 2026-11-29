@@ -1,9 +1,11 @@
 extends Control
 ## The Armory (from the main menu): spend coins on permanent weapon upgrades
-## (damage, magazine, reload; 5 levels each) and weapon skins. Pick a weapon
-## at the top; the turning preview shows it in its equipped skin. Weapons
-## your level hasn't unlocked yet show the level they need.
-## Prices and effects: progression_config.gd. State: progress.gd.
+## (damage, magazine, reload; 5 levels each), weapon skins and attachments
+## (sight, muzzle, grip, magazine, stock: bought once for every gun, equipped
+## per gun and slot). Pick a weapon at the top; the turning preview shows it
+## in its equipped skin with its attachments. Weapons your level hasn't
+## unlocked yet show the level they need.
+## Prices and effects: progression_config.gd, attachments_config.gd. State: progress.gd.
 
 signal closed
 
@@ -11,6 +13,8 @@ const Config := preload("res://progression_config.gd")
 const Weapons := preload("res://weapon_stats.gd")
 const WeaponModel := preload("res://weapon_model.gd")
 const WeaponSkins := preload("res://weapon_skins.gd")
+const AttCfg := preload("res://attachments_config.gd")
+const Visuals := preload("res://attachment_visuals.gd")
 const THEME := preload("res://ui/theme.tres")
 const COLOR_GOLD := Color(1.0, 0.8, 0.35)
 const COLOR_DIM := Color(1, 1, 1, 0.55)
@@ -29,6 +33,8 @@ var _pages: Array[Control] = []
 var _lock_label: Label
 var _upgrade_buttons := {}    # stat -> Button
 var _skin_buttons := {}       # skin id -> Button
+var _att_rows := {}           # slot -> {"row": HBoxContainer, "buttons": HBoxContainer}
+var _att_buttons := {}        # attachment id -> Button (the current weapon's)
 var _back_button: Button
 var _preview_holder: Node3D
 var _preview_model: Node3D
@@ -92,8 +98,8 @@ func _ready() -> void:
 	tab_row.add_theme_constant_override("separation", 10)
 	right.add_child(tab_row)
 	var tab_group := ButtonGroup.new()
-	for i in 2:
-		var tab := _button(["Upgrades", "Skins"][i], Vector2(0, 54))
+	for i in 3:
+		var tab := _button(["Upgrades", "Skins", "Attachments"][i], Vector2(0, 54))
 		tab.toggle_mode = true
 		tab.button_group = tab_group
 		tab.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -107,7 +113,7 @@ func _ready() -> void:
 	pages.size_flags_vertical = SIZE_EXPAND_FILL
 	pages.custom_minimum_size = Vector2(0, 230)
 	right.add_child(pages)
-	_pages = [_build_upgrades(), _build_skins()]
+	_pages = [_build_upgrades(), _build_skins(), _build_attachments()]
 	for p in _pages:
 		p.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 		pages.add_child(p)
@@ -155,6 +161,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func select_weapon(index: int) -> void:
 	weapon = index
+	_fill_attachments()
 	_show_preview()
 	refresh()
 
@@ -167,7 +174,10 @@ func show_tab(index: int) -> void:
 
 
 func current_tab() -> int:
-	return 1 if _pages[1].visible else 0
+	for i in _pages.size():
+		if _pages[i].visible:
+			return i
+	return 0
 
 
 # --- Pages ---------------------------------------------------------------------
@@ -204,6 +214,78 @@ func _build_skins() -> Control:
 		grid.add_child(b)
 		_skin_buttons[id] = b
 	return grid
+
+
+# One row per slot: the slot's name, then a button per attachment that fits
+# the weapon (filled in by _fill_attachments when the weapon changes).
+func _build_attachments() -> Control:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	for slot: String in AttCfg.SLOTS:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var name_label := _label(AttCfg.SLOT_NAMES[slot], 20, COLOR_DIM)
+		name_label.custom_minimum_size = Vector2(110, 0)
+		row.add_child(name_label)
+		var buttons := HBoxContainer.new()
+		buttons.add_theme_constant_override("separation", 8)
+		buttons.size_flags_horizontal = SIZE_EXPAND_FILL
+		row.add_child(buttons)
+		box.add_child(row)
+		_att_rows[slot] = {"row": row, "buttons": buttons}
+	return box
+
+
+func _fill_attachments() -> void:
+	if _att_rows.is_empty():
+		return
+	_att_buttons.clear()
+	var vm: String = Weapons.LIST[weapon].view_model
+	for slot: String in AttCfg.SLOTS:
+		var buttons: HBoxContainer = _att_rows[slot].buttons
+		for c in buttons.get_children():
+			c.queue_free()
+		var ids: Array = AttCfg.for_slot(vm, slot)
+		_att_rows[slot].row.visible = not ids.is_empty()
+		for id: String in ids:
+			var b := _button("", Vector2(0, 42), 15)
+			b.name = "Att_" + id
+			b.toggle_mode = true
+			b.size_flags_horizontal = SIZE_EXPAND_FILL
+			_compact(b)
+			b.pressed.connect(_attachment_pressed.bind(id))
+			buttons.add_child(b)
+			_att_buttons[id] = b
+
+
+# Five rows have to fit: thin padding on the attachment buttons.
+static func _compact(b: Button) -> void:
+	for style_name: String in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
+		var base := THEME.get_stylebox(style_name, "Button")
+		if base is StyleBoxFlat:
+			var s: StyleBoxFlat = base.duplicate()
+			s.content_margin_top = 2
+			s.content_margin_bottom = 2
+			b.add_theme_stylebox_override(style_name, s)
+
+
+## Owned: put it on / take it off this gun. Not owned: buy it (and put it on).
+func _attachment_pressed(id: String) -> void:
+	var wname := _weapon_name()
+	var a: Dictionary = AttCfg.LIST[id]
+	if Progress.owns_attachment(id):
+		if Progress.equipped_attachments(wname).get(a.slot, "") == id:
+			Progress.unequip_attachment(wname, a.slot)
+		else:
+			Progress.equip_attachment(wname, id)
+	elif not Progress.can_buy_attachment(id):
+		_show_note("%s unlocks at level %d" % [a.name, a.level])
+	elif Progress.buy_attachment(id, wname):
+		_show_note("")
+	else:
+		_show_note("Not enough coins")
+	_show_preview()
+	refresh()
 
 
 # The turning gun on the left (its own little 3D world).
@@ -252,11 +334,13 @@ func _show_preview() -> void:
 		_preview_model.queue_free()
 	var w: Dictionary = Weapons.LIST[weapon]
 	var model: Node3D = w.model.instantiate()
-	var aabb: AABB = WeaponModel.measure(model).aabb
+	var info := WeaponModel.measure(model)
+	var aabb: AABB = info.aabb
 	var s := 0.9 / aabb.size.x
 	model.scale = Vector3.ONE * s
 	model.position = -aabb.get_center() * s
 	WeaponSkins.apply(model, Progress.skin_of(w.name))
+	Visuals.mount(model, w, Progress.equipped_attachments(w.name), info.tip, Visuals.parts_of(model))
 	_preview_holder.add_child(model)
 	_preview_model = model
 
@@ -354,6 +438,29 @@ func refresh() -> void:
 		b.disabled = not unlocked
 		var affordable: bool = Progress.owns_skin(wname, id) or Progress.coins >= skin.price
 		b.modulate = Color.WHITE if unlocked and affordable else Color(1, 1, 1, 0.55)
+
+	var on := Progress.equipped_attachments(wname)
+	for id: String in _att_buttons:
+		var b: Button = _att_buttons[id]
+		if not is_instance_valid(b):
+			continue
+		var a: Dictionary = AttCfg.LIST[id]
+		var equipped: bool = on.get(a.slot, "") == id
+		var state: String
+		if equipped:
+			state = "Equipped"
+		elif Progress.owns_attachment(id):
+			state = "Owned: equip"
+		elif not Progress.can_buy_attachment(id):
+			state = "Lv %d" % a.level
+		else:
+			state = "%d coins" % a.price
+		b.text = "%s\n%s" % [a.short, state]
+		b.tooltip_text = a.name
+		b.set_pressed_no_signal(equipped)
+		b.disabled = not unlocked
+		var usable: bool = Progress.owns_attachment(id) or (Progress.can_buy_attachment(id) and Progress.coins >= a.price)
+		b.modulate = Color.WHITE if unlocked and usable else Color(1, 1, 1, 0.55)
 
 
 # "+16%" damage / mag, "-12%" reload time.

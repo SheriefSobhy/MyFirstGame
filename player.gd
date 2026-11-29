@@ -31,8 +31,13 @@ signal health_changed(health: int)
 signal ammo_changed(ammo: int, reserve: int, reloading: bool)
 signal weapon_changed(weapon_name: String)
 signal scope_changed(scoped: bool)   # sniper scope overlay on/off
-## Any aiming: sights or scope. sight is the weapon's "iron", "red_dot" or "scope".
+## Any aiming: sights or scope. sight: "iron", "red_dot", "holo" (reflex
+## sights), "scope:<reticle>" (a full-screen scope: "scope:sniper" is the
+## Sniper's own, "scope:x2" / "x4" / "x8" the attachments) or "tpp" (third
+## person over the shoulder).
 signal aim_changed(aiming: bool, sight: String)
+## Weapon `index`'s attachments changed (set_attachment).
+signal attachments_changed(index: int)
 signal grenades_changed(count: int)
 signal message(text: String)  # short HUD notice, e.g. "Picked up Shotgun"
 signal died
@@ -58,6 +63,7 @@ const TpsCharacter := preload("res://tps/tps_character.gd")
 const TpsCamera := preload("res://tps/tps_camera.gd")
 const TpsCfg := preload("res://tps/tps_config.gd")
 const Sounds := preload("res://effects/synth_sounds.gd")
+const AttCfg := preload("res://attachments_config.gd")
 
 const WALK_SPEED := 5.0
 const RUN_SPEED := 8.5
@@ -182,6 +188,8 @@ var _aim_time := 0.0               # seconds since aiming in
 # Per-weapon state, indexed like Weapons.LIST.
 var _owned: Array[bool] = []
 var _upgrades: Array[Dictionary] = []  # shop upgrade levels: {"damage", "mag", "reload"}
+var _attach: Array[Dictionary] = []    # attachments: slot -> id (attachments_config.gd)
+var _debug_all: bool = Settings.debug_unlock_all  # as last seen
 var _mag: Array[int] = []        # rounds in the magazine
 var _reserve: Array[int] = []    # spare rounds (-1 = unlimited)
 var _views: Array[Node3D] = []   # first-person models, weapon_view.gd (only the current one is shown)
@@ -279,6 +287,7 @@ func _ready() -> void:
 		# AK Rifle and Pistol; the rest are bought in the shop (economy.gd).
 		_owned.append(w.name in Economy.START_WEAPONS or Settings.debug_unlock_all)
 		_upgrades.append({"damage": 0, "mag": 0, "reload": 0})
+		_attach.append(Progress.equipped_attachments(w.name))  # every mode: the Armory's choice
 		_mag.append(mag_size(i))
 		_reserve.append(w.reserve)
 		_add_view_model(w)
@@ -297,6 +306,13 @@ func _ready() -> void:
 
 
 func _on_settings_changed() -> void:
+	if Settings.debug_unlock_all != _debug_all:
+		_debug_all = Settings.debug_unlock_all
+		if not _debug_all:  # mid-match: off the guns what isn't really owned
+			for i in _attach.size():
+				for slot: String in _attach[i].keys():
+					if not Progress.owns_attachment(_attach[i][slot]):
+						set_attachment(i, slot, "")
 	if (Settings.camera_mode == "tpp") != third_person:
 		set_third_person(Settings.camera_mode == "tpp")
 	if third_person:
@@ -312,10 +328,10 @@ func _base_fov() -> float:
 func _target_fov(aiming: bool) -> float:
 	if not aiming:
 		return _base_fov()
-	var w := current_weapon()
-	if w.sight == "scope":
-		return w.zoom_fov
-	return w.ads_fov  # third person's aim is the first-person sight view too
+	var o := optic()
+	if o.sight == "scope":
+		return o.zoom_fov
+	return o.ads_fov  # third person's aim is the first-person sight view too
 
 
 func _snap_fov() -> void:
@@ -405,29 +421,36 @@ func _place_flash() -> void:
 # if the weapon has one, and works out where the gun must move so its sights
 # line up with the centre of the screen.
 func _add_view_model(w: Dictionary) -> void:
+	var i := _views.size()
 	var view: Node3D = WeaponView.new()
 	gun_holder.add_child(view)
 	view.transform = Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3.ZERO)
-	view.setup(w, Settings.effective_quality())
+	view.setup(w, Settings.effective_quality(), _attach[i])
 	view.visible = false
 	view.eject.connect(_on_eject.bind(view))
 	_views.append(view)
-	_muzzles.append(view.transform * view.tip)
+	_muzzles.append(Vector3.ZERO)
+	sight_points.append(Vector3.ZERO)
+	_ads_positions.append(Vector3.ZERO)
+	_place_sights(i)
 
-	var sight := Vector3(0.0, w.sight_height, 0.0)
-	if w.sight_height <= 0.0:
-		var aabb: AABB = view.aabb
-		sight = WeaponModel.top_at(view.model, aabb, aabb.position.x + aabb.size.x * w.sight_at)
-		sight.z = 0.0
-	sight_points.append(sight)  # the third-person copy adds its own red dot here
-	var drop: float = w.get("ads_drop", ADS_SIGHT_DROP)
-	if w.sight == "red_dot":
-		sight = WeaponModel.add_red_dot(view, sight, 1.0)
-		drop = 0.0  # look straight through the window
+
+# Where weapon `i`'s muzzle is and where the gun must move for its sight
+# line (iron sights, or the middle of a sight's glass) to be on the camera's axis.
+func _place_sights(i: int) -> void:
+	var view: Node3D = _views[i]
+	var w: Dictionary = Weapons.LIST[i]
+	_muzzles[i] = view.transform * view.muzzle_point
+	var sight: Vector3 = view.sight_point
+	sight_points[i] = sight
+	# Iron sights sit a little under the centre (and the gun's ads_offset
+	# keeps a hand out of their way); through glass, straight on.
+	var drop: float = 0.0 if view.sight_window else w.get("ads_drop", ADS_SIGHT_DROP)
+	var nudge: Vector3 = Vector3.ZERO if view.sight_window else w.ads_offset
 	# The Gun node sits at WeaponSway's origin, so this is the sight in
 	# WeaponSway space; move WeaponSway so it ends up on the camera's axis.
-	var p := view.transform * sight
-	_ads_positions.append(Vector3(-p.x, -p.y - drop, -w.ads_distance) + w.ads_offset)
+	var p: Vector3 = view.transform * sight
+	_ads_positions[i] = Vector3(-p.x, -p.y - drop, -w.ads_distance) + nudge
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -607,6 +630,11 @@ func is_switching() -> bool:
 	return _switching
 
 
+## The weapon in hand, or the one being switched to.
+func held_index() -> int:
+	return _switch_target if _switching else weapon_index
+
+
 func aim_blend() -> float:   # 0 = hip, 1 = aimed in
 	return _ads
 
@@ -656,8 +684,8 @@ func is_aiming() -> bool:
 
 ## Every weapon can aim: sights for most, the scope for the sniper.
 func can_aim() -> bool:
-	var w := current_weapon()
-	return w.zoom_fov > 0.0 if w.sight == "scope" else w.ads_fov > 0.0
+	var o := optic()
+	return o.zoom_fov > 0.0 if o.sight == "scope" else o.ads_fov > 0.0
 
 
 ## Touch AIM button: aim in / out.
@@ -687,8 +715,8 @@ func shoot() -> void:
 	_emit_ammo()
 	fired.emit()
 
-	# Flash, sound, kick and shake.
-	muzzle_flash.visible = true
+	# Flash, sound, kick and shake (a suppressor: no flash, quieter).
+	muzzle_flash.visible = att_flash()
 	muzzle_flash.rotation.z = randf() * TAU
 	# x1.4 at VIEW_SCALE 0.5: the flash is inside the scaled-down ViewModel,
 	# closer to the eye. Third person: on the gun, life size, seen from further.
@@ -703,11 +731,14 @@ func shoot() -> void:
 		_tail_player.volume_db = -5.0
 		add_child(_tail_player)
 	_tail_player.stream = Sounds.gun_tail(acoustics)
+	_tail_player.volume_db = -5.0 + att_volume_db()
 	_tail_player.pitch_scale = randf_range(0.96, 1.04)
 	_tail_player.play()
-	_recoil = minf(_recoil + w.recoil, maxf(1.5, w.recoil))
+	var kick := att_mult(weapon_index, "kick")
+	var gun_recoil: float = w.recoil * kick
+	_recoil = minf(_recoil + gun_recoil, maxf(1.5, gun_recoil))
 	if w.get("recoil_spring", false):
-		_recoil = w.recoil  # each shot snaps to the full kick, the spring brings it back
+		_recoil = gun_recoil  # each shot snaps to the full kick, the spring brings it back
 		_recoil_vel = 0.0
 		_recoil_side = randf_range(-1.0, 1.0)
 	_shake = maxf(_shake, w.shake)
@@ -721,10 +752,10 @@ func shoot() -> void:
 	# random spread. Pellets that hit the same enemy are added together so it
 	# takes one hit (one blood splash, one stagger) per shot.
 	var spread: float = w.spread + _spread
-	if _scoped:
-		spread = w.scoped_spread + _spread
+	if _scoped and w.sight == "scope":
+		spread = w.scoped_spread + _spread  # the Sniper (any of its scopes)
 	elif _aiming:
-		spread *= w.ads_spread
+		spread *= w.ads_spread  # sights, or a scope attachment on another gun
 	if third_person and not _scoped:
 		spread *= float(w.get("tpp_spread", TpsCfg.SPREAD))
 	_spread = minf(_spread + w.spread_per_shot, w.max_spread)
@@ -766,11 +797,11 @@ func shoot() -> void:
 	# whatever is left eases back once the shooting stops (_update_climb).
 	var scale := _recoil_scale()
 	var before := head.rotation.x
-	head.rotation.x = minf(before + deg_to_rad(w.view_kick) * scale, pitch_limits().y)
+	head.rotation.x = minf(before + deg_to_rad(w.view_kick) * scale * kick, pitch_limits().y)
 	_climb += maxf(head.rotation.x - before, 0.0)  # only what really climbed
 	# Sideways drift turns the body (a yaw on the pitched Head would tilt the
 	# view and pile up as a hidden offset between the view and the body).
-	rotate_y(deg_to_rad(randf_range(-1.0, 1.0) * w.recoil_drift * scale))
+	rotate_y(deg_to_rad(randf_range(-1.0, 1.0) * w.recoil_drift * scale * att_mult(weapon_index, "drift")))
 	_quiet = 0.0
 
 
@@ -1001,7 +1032,7 @@ func _show_weapon(index: int) -> void:
 		_views[i].visible = i == index
 	muzzle.position = _muzzles[index]
 	shoot_sound.stream = w.shot_sound
-	shoot_sound.volume_db = w.shot_volume_db
+	shoot_sound.volume_db = w.shot_volume_db + att_volume_db()
 	_spread = 0.0
 	var set_name: String = w.get("arms", "arms")
 	arms = _arms_sets[set_name]
@@ -1031,16 +1062,18 @@ func _set_aiming(on: bool) -> void:
 		return
 	_aiming = on
 	_aim_time = 0.0
-	var w := current_weapon()
-	var scope: bool = w.sight == "scope"
+	var o := optic()
+	var scope: bool = o.sight == "scope"
+	# Scopes take longer to raise, an Angled Grip less (attachments).
+	var time := ADS_TIME * att_mult(weapon_index, "ads_time")
 	if _fov_tween:
 		_fov_tween.kill()
 	_fov_tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-	_fov_tween.tween_property(camera, "fov", _target_fov(on), 0.12 if scope else ADS_TIME)
+	_fov_tween.tween_property(camera, "fov", _target_fov(on), time * 0.8 if scope else time)
 	if _ads_tween:
 		_ads_tween.kill()
 	_ads_tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-	_ads_tween.tween_property(self, "_ads", 1.0 if on and not scope else 0.0, ADS_TIME)
+	_ads_tween.tween_property(self, "_ads", 1.0 if on and not scope else 0.0, time)
 	var scoped := on and scope
 	if scoped != _scoped:
 		_scoped = scoped
@@ -1048,7 +1081,8 @@ func _set_aiming(on: bool) -> void:
 		weapon_sway.visible = not scoped
 		scope_changed.emit(scoped)
 	_update_view_visibility()
-	aim_changed.emit(on, "tpp" if third_person and not scope else w.sight)
+	var sight_name: String = ("scope:" + String(o.reticle)) if scope else String(o.sight)
+	aim_changed.emit(on, "tpp" if third_person and not scope else sight_name)
 
 
 ## Aiming down the sights (not the scope). First person: the view model's
@@ -1317,6 +1351,107 @@ func swap_in_weapon(index: int, rounds: int, spare: int) -> Dictionary:
 	return given
 
 
+# --- Attachments (attachments_config.gd; owned / equipped in progress.gd) ---------
+
+## Weapon `index`'s attachments: slot -> id.
+func attachments_of(index: int) -> Dictionary:
+	return _attach[index]
+
+
+## The attachment in `slot` on weapon `index` ("" = none).
+func attachment(index: int, slot: String) -> String:
+	return _attach[index].get(slot, "")
+
+
+## Puts attachment `id` in `slot` of weapon `index` ("" takes it off), live:
+## the models (first and third person), the sights line-up, the magazine
+## size. Not saved (the Armory / Progress do that).
+func set_attachment(index: int, slot: String, id: String) -> void:
+	var vm: String = Weapons.LIST[index].view_model
+	if id != "" and (not AttCfg.LIST.has(id) or AttCfg.LIST[id].slot != slot or not AttCfg.fits(vm, id)):
+		return
+	if attachment(index, slot) == id:
+		return
+	var was_aiming := _aiming and index == weapon_index
+	if was_aiming:
+		_set_aiming(false)  # aims again next frame through the new sight
+	if index == weapon_index:
+		_cancel_reload()
+	if id == "":
+		_attach[index].erase(slot)
+	else:
+		_attach[index][slot] = id
+	_views[index].apply_attachments(_attach[index])
+	_place_sights(index)
+	if _tps != null:
+		_tps.apply_attachments(index)
+	# A smaller magazine: the rounds that no longer fit go back to the spares.
+	var over := _mag[index] - mag_size(index)
+	if over > 0:
+		_mag[index] -= over
+		if _reserve[index] >= 0:
+			_reserve[index] += over
+	if index == weapon_index:
+		muzzle.position = _muzzles[index]
+		shoot_sound.volume_db = current_weapon().shot_volume_db + att_volume_db()
+		arms.set_targets(_view().right_target, _view().left_target)
+		if _tps != null:
+			_place_flash()
+	_emit_ammo()
+	attachments_changed.emit(index)
+
+
+## The product of the attachments' `key` multipliers on weapon `index`
+## ("kick", "drift", "ads_time", "sway", "mag", "reload", "hear"; 1 = none).
+func att_mult(index: int, key: String) -> float:
+	if index < 0 or index >= _attach.size():
+		return 1.0
+	var k := 1.0
+	for id: String in _attach[index].values():
+		k *= float(AttCfg.LIST.get(id, {}).get(key, 1.0))
+	return k
+
+
+## Shot volume change of the gun in hand (a suppressor), dB.
+func att_volume_db() -> float:
+	var db := 0.0
+	for id: String in _attach[weapon_index].values():
+		db += float(AttCfg.LIST.get(id, {}).get("volume_db", 0.0))
+	return db
+
+
+## False when the gun in hand has no muzzle flash (a suppressor).
+func att_flash() -> bool:
+	for id: String in _attach[weapon_index].values():
+		if not AttCfg.LIST.get(id, {}).get("flash", true):
+			return false
+	return true
+
+
+## How far soldiers hear the gun in hand, x their normal range (a suppressor: much less).
+func gunshot_noise() -> float:
+	return att_mult(weapon_index, "hear")
+
+
+## How weapon `index` (default: the one in hand) aims: {sight: "iron" /
+## "red_dot" / "holo" / "scope", ads_fov, zoom_fov (scopes), reticle and
+## lens (the full-screen scope's)}. A sight attachment replaces the gun's own.
+func optic(index := -1) -> Dictionary:
+	if index < 0:
+		index = weapon_index
+	var w: Dictionary = Weapons.LIST[index]
+	var id := attachment(index, "sight")
+	if id != "":
+		var a: Dictionary = AttCfg.LIST[id]
+		if a.view == "scope":
+			return {"sight": "scope", "ads_fov": 0.0, "zoom_fov": AttCfg.zoom_fov(a.zoom),
+					"reticle": id, "lens": a.lens}
+		return {"sight": "holo" if id == "holo" else "red_dot", "ads_fov": w.ads_fov, "zoom_fov": 0.0,
+				"reticle": a.reticle, "lens": 0.0}
+	return {"sight": w.sight, "ads_fov": w.ads_fov, "zoom_fov": w.zoom_fov, "reticle": "sniper",
+			"lens": 0.46}
+
+
 ## Adds grenades up to MAX_GRENADES. Returns how many were added.
 func add_grenades(count: int) -> int:
 	var added := mini(count, MAX_GRENADES - grenades)
@@ -1341,9 +1476,11 @@ func stat_value(index: int, stat: String, match_level := -1) -> float:
 		"damage":
 			return Economy.upgraded_damage(w.damage, match_level) * (1.0 + Progression.PERM_DAMAGE * perm)
 		"mag":
-			return ceilf(Economy.upgraded_mag(w.mag_size, match_level) * (1.0 + Progression.PERM_MAG * perm) - 0.001)
+			return ceilf(Economy.upgraded_mag(w.mag_size, match_level) * (1.0 + Progression.PERM_MAG * perm)
+					* att_mult(index, "mag") - 0.001)
 		_:
-			return Economy.upgraded_reload(w.reload_time, match_level) * (1.0 - Progression.PERM_RELOAD * perm)
+			return Economy.upgraded_reload(w.reload_time, match_level) * (1.0 - Progression.PERM_RELOAD * perm) \
+					* att_mult(index, "reload")
 
 
 ## Damage per bullet of weapon `index` with its upgrades (rounded).
@@ -1687,8 +1824,9 @@ func _update_feel(delta: float) -> void:
 			and not _aiming and _reload_timer <= 0.0 and not _switching and _fire_cooldown < -0.25
 	_sprint = move_toward(_sprint, 1.0 if sprinting else 0.0, delta * SPRINT_BLEND)
 	var sprint := smoothstep(0.0, 1.0, _sprint)
-	var steady := lerpf(1.0, ADS_SWAY, _ads)
 	var w := current_weapon()
+	var sway_k := att_mult(weapon_index, "sway")   # a Tactical Stock steadies the sights
+	var steady := lerpf(1.0, ADS_SWAY * sway_k, _ads)
 	var hip: Vector3 = w.hip
 	var bob_amount := _bob_blend * steady * (1.0 + sprint)
 	weapon_sway.position = hip.lerp(_ads_positions[weapon_index], _ads) \
@@ -1699,7 +1837,7 @@ func _update_feel(delta: float) -> void:
 	weapon_sway.rotation = Vector3(_sway.y * 0.002, _sway.x * 0.002, -_sway.x * 0.001) * steady + turn
 	# Breathing while aiming: a slow drift of the sights (the sniper's most).
 	_aim_breath_t += delta
-	weapon_sway.rotation.x += sin(_aim_breath_t * 1.7) * deg_to_rad(w.get("aim_breath", 0.3)) * _ads
+	weapon_sway.rotation.x += sin(_aim_breath_t * 1.7) * deg_to_rad(w.get("aim_breath", 0.3)) * _ads * sway_k
 	# Breathing while standing (less when aiming) and a roll with each step.
 	var breath: float = w.get("breath", 0.0)
 	if breath > 0.0:

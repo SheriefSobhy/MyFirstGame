@@ -1,5 +1,5 @@
 extends Control
-## Debug: Settings > "Debug: camera tuning" (shown with "Debug: all weapons"
+## Debug: Settings > "Debug: camera tuning" (shown with "Debug: all weapons & attachments"
 ## on, third person only). Sliders for the
 ## numbers in tps_config.gd TUNING; applied live (the paused game's camera is
 ## moved from here), saved with the settings. The panel sits on the right so

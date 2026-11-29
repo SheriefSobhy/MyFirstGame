@@ -322,16 +322,22 @@ func _add_gun(w: Dictionary, quality: int, index: int) -> void:
 	add_child(holder)
 	var view: Node3D = WeaponView.new()
 	holder.add_child(view)
-	view.setup(w, quality)
-	if w.sight == "red_dot" and index < player.sight_points.size():
-		WeaponModel.add_red_dot(view, player.sight_points[index], 1.0)
+	# The same attachments as the first-person gun (sights, muzzle, grip...).
+	view.setup(w, quality, player.attachments_of(index))
 	var m := Node3D.new()
 	m.name = "Muzzle"
-	m.position = view.tip
+	m.position = view.muzzle_point
 	view.add_child(m)
 	_holders.append(holder)
 	_views.append(view)
 	_muzzles.append(m)
+
+
+## Weapon `index`'s attachments changed (player.gd set_attachment).
+func apply_attachments(index: int) -> void:
+	var view: Node3D = _views[index]
+	view.apply_attachments(player.attachments_of(index))
+	_muzzles[index].position = view.muzzle_point
 
 
 func show_weapon(index: int) -> void:

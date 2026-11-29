@@ -20,6 +20,8 @@ signal eject(count: int)  # spent casings leave the gun now (player.gd spawns th
 
 const WeaponModel := preload("res://weapon_model.gd")
 const WeaponSkins := preload("res://weapon_skins.gd")
+const Visuals := preload("res://attachment_visuals.gd")
+const AttCfg := preload("res://attachments_config.gd")
 const MODEL_PATH := "res://assets/models/guns/%s_%s.glb"
 const LODS := ["low", "med", "high"]
 
@@ -53,7 +55,12 @@ const HANDS := {
 	# Pinching a charging handle / bolt knob from above.
 	"pinch": {"fwd": Vector3(0.3, -0.2, 1.0), "palm": Vector3(0.0, -1.0, 0.0), "at": Vector3(0.0, 0.02, 0.0),
 			"curl": [0.75, 0.85, 0.9, 0.9], "thumb": 0.8},
+	# Left hand round a vertical foregrip (attachment), from its left side.
+	"foregrip": {"fwd": Vector3(1.0, -0.05, 0.12), "palm": Vector3(0.1, 0.0, 1.0), "at": Vector3(0.006, 0.0, -0.012),
+			"curl": [0.8, 0.85, 0.9, 0.95], "thumb": 0.6},
 }
+## Left palm on a vertical foregrip, from its top centre (gun space).
+const FOREGRIP_HAND := Vector3(-0.004, -0.042, -0.006)
 ## Right hand / left hand shape per weapon "hold" (weapon_stats.gd).
 const HOLDS := {
 	"pistol": ["grip", "cup"],
@@ -70,6 +77,18 @@ var left_target: Node3D
 var port: Node3D           # ejection port
 var tip := Vector3.ZERO    # muzzle, gun space
 var aabb: AABB
+## Attachments (attachments_config.gd): slot -> id, set by apply_attachments().
+var attachments := {}
+## The sight line point to centre when aiming (gun space): the iron sights,
+## or the middle of a sight's glass; sight_window = looking through a glass
+## (red dot / holographic), not over iron sights.
+var sight_point := Vector3.ZERO
+var sight_window := false
+## The muzzle with a muzzle device on (gun space): the flash goes there.
+var muzzle_point := Vector3.ZERO
+
+var _iron_sight := Vector3.ZERO
+var _hidden: Array = []    # parts an attachment hides (the Sniper's own scope)
 
 var _rest := {}            # Node3D -> Transform3D (parts and hand targets)
 var _hold_left := ""
@@ -87,8 +106,9 @@ var _drop_spin := Vector3.ZERO
 var _view_root: Node3D     # the camera's child holding the view model
 
 
-## Builds the model. quality: Settings.Quality LOW / MEDIUM / HIGH.
-func setup(w: Dictionary, quality: int) -> void:
+## Builds the model. quality: Settings.Quality LOW / MEDIUM / HIGH;
+## equipped: its attachments (slot -> id).
+func setup(w: Dictionary, quality: int, equipped := {}) -> void:
 	stats = w
 	name = "View_" + str(w.view_model)
 	var scene: PackedScene = load(MODEL_PATH % [w.view_model, LODS[clampi(quality, 0, 2)]])
@@ -120,6 +140,49 @@ func setup(w: Dictionary, quality: int) -> void:
 		_drop_mag.name = "DroppedMag"
 		_drop_mag.visible = false
 		add_child(_drop_mag)
+	# The iron sight line, measured before anything is mounted on top.
+	_iron_sight = Vector3(0.0, w.sight_height, 0.0)
+	if w.sight_height <= 0.0:
+		_iron_sight = WeaponModel.top_at(model, aabb, aabb.position.x + aabb.size.x * w.sight_at)
+		_iron_sight.z = 0.0
+	apply_attachments(equipped)
+
+
+## Puts these attachments (slot -> id) on the gun, replacing the ones it had:
+## the models (attachment_visuals.gd), the sight line, the muzzle and the left
+## hand (on a vertical foregrip). Anything animating is reset first.
+func apply_attachments(equipped: Dictionary) -> void:
+	reset()
+	Visuals.clear(model, parts)
+	var old := get_node_or_null("RedDotSight")
+	if old:
+		remove_child(old)
+		old.queue_free()
+	attachments = equipped.duplicate()
+	var info := Visuals.mount(model, stats, attachments, tip, parts)
+	_hidden = info.hidden
+	muzzle_point = tip + Vector3(info.muzzle_ext, 0.0, 0.0)
+	sight_point = _iron_sight
+	sight_window = false
+	if info.sight_point != null:
+		sight_point = info.sight_point
+		sight_window = true
+	elif stats.sight == "red_dot":
+		# The Assault Rifle's own reflex sight (no sight attachment on).
+		sight_point = WeaponModel.add_red_dot(self, _iron_sight, 1.0)
+		sight_window = true
+	if _drop_mag and parts.has("mag"):
+		_drop_mag.mesh = parts.mag.mesh
+	# Left hand: round a vertical foregrip, else its usual hold.
+	var hand_at: Vector3 = stats.left_hand
+	var hand := _hold_left
+	var mounts: Dictionary = AttCfg.MOUNTS.get(String(stats.view_model), {})
+	if attachments.get("grip", "") == "vgrip" and mounts.has("grip"):
+		hand = "foregrip"
+		hand_at = mounts.grip + FOREGRIP_HAND
+	_set_hand(left_target, hand, hand_at)
+	_rest[left_target] = left_target.transform
+	_hand_meta[left_target] = [left_target.get_meta("curl"), left_target.get_meta("thumb")]
 
 
 func _enter_tree() -> void:
@@ -198,7 +261,7 @@ func reset() -> void:
 		if n.get_parent() != _home(n):
 			n.reparent(_home(n), false)
 		n.transform = _rest[n]
-		n.visible = true
+		n.visible = not n in _hidden
 	if _slide_locked and parts.has("slide"):
 		parts.slide.position = _rest[parts.slide].origin + Vector3(-0.022, 0, 0)
 	for t: Node3D in _hand_meta:

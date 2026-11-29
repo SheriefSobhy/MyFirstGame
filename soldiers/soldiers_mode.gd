@@ -22,6 +22,8 @@ const TacticalSoldier := preload("res://soldiers/tactical_soldier.gd")
 const DamageIndicator := preload("res://soldiers/damage_indicator.gd")
 const SoldiersDemo := preload("res://soldiers/soldiers_demo.gd")
 const WeaponDrop := preload("res://soldiers/weapon_drop.gd")
+const AttachmentPickup := preload("res://soldiers/attachment_pickup.gd")
+const AttCfg := preload("res://attachments_config.gd")
 const Weapons := preload("res://weapon_stats.gd")
 const MapList := preload("res://maps.gd")
 ## Combat has its own music (every map and mission), not the map's track.
@@ -48,6 +50,10 @@ var _lamps_found := false
 var distant_fire: AudioStreamPlayer
 var _distant_wait := 4.0   # s until the next far-off shot
 var _distant_shots := 0    # shots left in the burst
+## Bonus attachments (attachments_config.gd): the chance a killed soldier
+## drops one (tests set it), and a crate waiting for the cover spots.
+var attachment_drop_chance: float = AttCfg.SOLDIER_DROP_CHANCE
+var _crate_pending := false
 
 
 func _ready() -> void:
@@ -76,6 +82,7 @@ func _ready() -> void:
 	player.health_changed.connect(_on_health_changed)
 	player.hit_taken.connect(func() -> void: _since_hit = 0.0)
 	player.fired.connect(_on_player_fired)
+	Progress.attachment_unlocked.connect(_on_attachment_unlocked)
 	_prewarm_soldier_fx()
 	if SoldiersDemo.requested():
 		add_child(SoldiersDemo.new())
@@ -93,6 +100,8 @@ func _process(delta: float) -> void:
 	super._process(delta)
 	_update_regen(delta)
 	_update_distant_fire(delta)
+	if _crate_pending:
+		_try_spawn_crate()
 
 
 func _update_distant_fire(delta: float) -> void:
@@ -129,6 +138,8 @@ func start_wave(n: int) -> void:
 	economy.new_wave()
 	Progress.on_wave_started(n)
 	get_tree().call_group("explosive_barrels", "respawn")
+	if n >= AttCfg.CRATE_FROM_WAVE and randf() < AttCfg.CRATE_WAVE_CHANCE:
+		request_crate()
 
 
 func spawn_enemy() -> void:
@@ -179,12 +190,14 @@ func _on_soldier_shot(from: Vector3, hit: bool) -> void:
 		indicator.add_hit(from)
 
 
-# Every shot of the player's: the soldiers in earshot hear it.
+# Every shot of the player's: the soldiers in earshot hear it (much less far
+# with a suppressor).
 func _on_player_fired() -> void:
 	var pos := player.global_position
+	var loud: float = player.gunshot_noise()
 	for e in enemies.get_children():
 		if e.has_method("hear_gunshot"):
-			e.hear_gunshot(pos)
+			e.hear_gunshot(pos, loud)
 
 
 ## How well the player can be seen at `pos` (0..1, x the soldiers' sight
@@ -421,6 +434,59 @@ func _drop_weapon(soldier: Node3D) -> void:
 	drop.lifetime = Cfg.DROP_LIFETIME
 	drop.position = down.position if not down.is_empty() else soldier.global_position
 	add_child.call_deferred(drop)
+	# Now and then an attachment the player doesn't own yet, on the other side.
+	if randf() < attachment_drop_chance:
+		var id: String = Progress.pick_locked_attachment()
+		if id != "":
+			var at: Vector3 = drop.position - side * 1.6 if side != Vector3.ZERO else drop.position + Vector3(0.6, 0, 0)
+			spawn_attachment.call_deferred(id, at, false)
+
+
+# --- Bonus attachments (attachments_config.gd) -----------------------------------
+
+## Puts attachment `id` on the ground at `pos` (crate = in a crate, else loose).
+func spawn_attachment(id: String, pos: Vector3, crate: bool) -> Node3D:
+	var p := AttachmentPickup.new()
+	p.player = player
+	p.id = id
+	p.crate = crate
+	p.position = pos
+	add_child(p)
+	return p
+
+
+## A crate with an attachment the player doesn't own goes on a cover spot
+## (out in the map, CRATE_MIN_DISTANCE m or more away) once those exist.
+func request_crate() -> void:
+	_crate_pending = true
+
+
+func _try_spawn_crate() -> void:
+	if not navmesh_ready():
+		return
+	_crate_pending = false
+	var id: String = Progress.pick_locked_attachment()
+	if id == "":
+		return
+	var spots := get_cover_points().filter(func(c: Dictionary) -> bool:
+		return c.pos.distance_to(player.global_position) >= AttCfg.CRATE_MIN_DISTANCE)
+	if spots.is_empty():
+		return
+	var at: Vector3 = spots.pick_random().pos
+	spawn_attachment(id, at, true)
+
+
+# Unlocked by a drop or a crate: the popup, and onto the gun in hand if that
+# slot is free and it fits.
+func _on_attachment_unlocked(id: String) -> void:
+	var a: Dictionary = AttCfg.LIST[id]
+	player.message.emit("Unlocked: %s" % a.name)
+	hud.show_toast("New attachment: %s (Armory)" % a.name, Color(0.45, 0.85, 1.0))
+	var i: int = player.weapon_index
+	var w: Dictionary = Weapons.LIST[i]
+	if AttCfg.fits(w.view_model, id) and player.attachment(i, a.slot) == "":
+		Progress.equip_attachment(w.name, id)
+		player.set_attachment(i, a.slot, id)
 
 
 
