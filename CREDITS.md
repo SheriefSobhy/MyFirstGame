@@ -116,6 +116,13 @@ Animations: Zombie Idle, Zombie Walk, Zombie Running, Zombie Attack and
 Zombie Death (all zombie types), Rifle Walk, Firing Rifle and Dying (Soldier).
 Hit reactions are procedural.
 
+Settings > Animations: New uses Mixamo's **Pro Rifle Pack** (Mixamo, same
+terms; `art_source/mixamo/pro_rifle_pack/`, git-ignored) for the Combat
+soldier and the third-person player: walk / run / sprint / crouched walk in 8
+directions, idles, turns, the jump and the directional deaths, retargeted in
+place into `assets/models/enemies/rifle_pro_anims.res` ("death from right" is
+also mirrored for the left).
+
 Conversion (`tools/blender/build_enemies.bat`): `tools/mixamo_export.gd` reads the
 FBX files with Godot (bones renamed, albedo only, 1024 px), Blender
 (`tools/blender/build_enemies.py`) makes three detail levels (~15k / 7k / 3k

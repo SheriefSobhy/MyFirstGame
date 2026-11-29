@@ -10,6 +10,7 @@ extends Node
 ## launch is normal.
 ##   adb shell "run-as <package> sh -c 'echo town > files/soldiers_demo'"
 ## (options after the map: tpp / fpp camera, low / medium / high quality;
+## "bench" = no FPS cap / vsync and a fixed random seed, for PC comparisons;
 ## "shots" = instead of the demo, three close pictures of the third-person
 ## body: idle, running, aiming, in user://tps_shots/, then it quits)
 ##   adb shell screenrecord --time-limit 60 /sdcard/soldiers_test.mp4
@@ -36,6 +37,7 @@ var _hold := 0.0
 var _waypoints: Array = []
 var _sprint := false            # third person: a sprint stretch (_extras)
 var _shots := false
+var _bench := false
 
 
 static func requested() -> bool:
@@ -70,6 +72,11 @@ static func _flag_words() -> PackedStringArray:
 
 func _ready() -> void:
 	var shots := "shots" in _flag_words()
+	# "bench" (PC before/after comparisons): no frame cap or vsync, fixed seed.
+	_bench = "bench" in _flag_words()
+	if _bench:
+		seed(12345)
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	DirAccess.remove_absolute(FLAG)
 	_main = get_parent()
 	if _main.base_map_id == "yard":
@@ -83,6 +90,8 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if _bench:
+		Engine.max_fps = 0
 	_times.append(delta * 1000.0)
 	_max_alive = maxi(_max_alive, _main.enemies.get_child_count())
 

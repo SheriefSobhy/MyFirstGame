@@ -24,7 +24,8 @@ const OUT := "res://assets/models/enemies/"
 const FPS := 30.0
 
 ## Animation sets: name in the library -> [FBX file, loops, special].
-## special: "" | "pose" (a still pose: the clip's first frame).
+## special: "" | "pose" (a still pose: the clip's first frame) | "inplace" |
+## "loco" | "turn" | "mirror" (see PLAYER_SET and _pro_set).
 const ZOMBIE_SET := {
 	"idle": ["Zombie Idle", true, ""],
 	"walk": ["Zombie Walk", true, ""],
@@ -82,6 +83,49 @@ const PLAYER_SET := {
 	"death": ["Dying", false, ""],
 	"hit": ["Hit Reaction", false, ""],
 }
+## Settings > Animations: New (anim/locomotion.gd): Mixamo's Pro Rifle Pack
+## (art_source/mixamo/pro_rifle_pack/), shared by the third-person player and
+## the Combat soldier (same mesh). Locomotion in 8 directions per gait (the
+## loops walk in place, ground_speed / ground_dir kept), idles, turns on the
+## spot ("turn": the hips' yaw is taken out of the clip and kept as the
+## "turn_curve" metadata, the game turns the legs by it), the jump in three
+## parts ("inplace": no root motion, the legs bend), deaths by hit direction
+## ("mirror": the clip mirrored left <-> right, so "death from right" also
+## gives the left one). Deaths keep their fall like "Dying" (visual only:
+## the collider is off by then). "loco": the loops start at the left foot's
+## swing (all in step) and their ground speed is the planted foot's; run
+## tools/loco_calibrate.gd -- --write afterwards (measures it in engine).
+const PRO := "pro_rifle_pack/"
+const PRO_DIRS := {"f": "forward", "fl": "forward left", "l": "left", "bl": "backward left",
+		"b": "backward", "br": "backward right", "r": "right", "fr": "forward right"}
+static func _pro_set() -> Dictionary:
+	var s := {
+		"idle": [PRO + "idle", true, ""],
+		"idle_aim": [PRO + "idle aiming", true, ""],
+		"crouch_idle": [PRO + "idle crouching", true, ""],
+		"crouch_aim": [PRO + "idle crouching aiming", true, ""],
+		"turn_l": [PRO + "turn 90 left", false, "turn"],
+		"turn_r": [PRO + "turn 90 right", false, "turn"],
+		"crouch_turn_l": [PRO + "crouching turn 90 left", false, "turn"],
+		"crouch_turn_r": [PRO + "crouching turn 90 right", false, "turn"],
+		"jump_up": [PRO + "jump up", false, "inplace"],
+		"jump_loop": [PRO + "jump loop", true, ""],
+		"jump_down": [PRO + "jump down", false, "inplace"],
+		"death_front": [PRO + "death from the front", false, ""],
+		"death_back": [PRO + "death from the back", false, ""],
+		"death_right": [PRO + "death from right", false, ""],
+		"death_left": [PRO + "death from right", false, "mirror"],
+		"death_head_front": [PRO + "death from front headshot", false, ""],
+		"death_head_back": [PRO + "death from back headshot", false, ""],
+		"death_crouch_head": [PRO + "death crouching headshot front", false, ""],
+	}
+	for d: String in PRO_DIRS:
+		var dir: String = PRO_DIRS[d]
+		s["walk_" + d] = [PRO + "walk " + dir, true, "loco"]
+		s["run_" + d] = [PRO + "run " + dir, true, "loco"]
+		s["sprint_" + d] = [PRO + "sprint " + dir, true, "loco"]
+		s["crouch_" + d] = [PRO + "walk crouching " + dir, true, "loco"]
+	return s
 const CHARACTERS := {
 	"zombie": ZOMBIE_SET,
 	"runner": ZOMBIE_SET,
@@ -90,9 +134,10 @@ const CHARACTERS := {
 	"soldier": SOLDIER_SET,
 	"hostage": HOSTAGE_SET,
 	"player": PLAYER_SET,
+	"rifle_pro": {},  # _pro_set()
 }
 ## Characters that reuse another one's mesh (id -> mesh id).
-const MESH_OF := {"hostage": "exploder", "player": "soldier"}
+const MESH_OF := {"hostage": "exploder", "player": "soldier", "rifle_pro": "soldier"}
 
 var _sources := {}  # file -> {skel: Skeleton3D, anim: Animation, path: String}
 
@@ -113,7 +158,7 @@ func _initialize() -> void:
 		var scene: Node = load(OUT + MESH_OF.get(id, id) + "_high.glb").instantiate()
 		var skel: Skeleton3D = scene.find_children("*", "Skeleton3D", true, false)[0]
 		var lib := AnimationLibrary.new()
-		var set_def: Dictionary = CHARACTERS[id]
+		var set_def: Dictionary = CHARACTERS[id] if id != "rifle_pro" else _pro_set()
 		for anim_name: String in set_def:
 			var def: Array = set_def[anim_name]
 			if def.size() > 3 and not FileAccess.file_exists(SRC + def[0] + ".fbx"):
@@ -123,7 +168,7 @@ func _initialize() -> void:
 			if src.is_empty():
 				failed = true
 				continue
-			var a := _retarget(src, skel, def[1], def[2] == "pose", def[2] == "inplace")
+			var a := _retarget(src, skel, def[1], def[2] == "pose", def[2] == "inplace", def[2])
 			lib.add_animation(anim_name, a)
 			print("%s %-10s %5.2f s  %3d tracks  ground %.2f m/s %s  %d steps" % [id, anim_name, a.length, a.get_track_count(), a.get_meta("ground_speed", 0.0), a.get_meta("ground_dir", Vector2.ZERO), a.get_meta("steps", 0)])
 			if anim_name == "attack":
@@ -195,7 +240,8 @@ static func _strip(bone: String) -> String:
 	return bone
 
 
-func _retarget(src: Dictionary, dst: Skeleton3D, loop: bool, pose: bool, inplace := false) -> Animation:
+func _retarget(src: Dictionary, dst: Skeleton3D, loop: bool, pose: bool, inplace := false, special := "") -> Animation:
+	var mirror := special == "mirror"
 	var sk: Skeleton3D = src.skel
 	var anim: Animation = src.anim
 	var tracks: Dictionary = src.tracks
@@ -212,7 +258,14 @@ func _retarget(src: Dictionary, dst: Skeleton3D, loop: bool, pose: bool, inplace
 	# Target bone -> source bone (by name), only bones the clip animates.
 	var bone_map := {}
 	for b in dst.get_bone_count():
-		var s: int = src.bones.get(dst.get_bone_name(b), -1)
+		var dname := dst.get_bone_name(b)
+		if mirror:
+			# Each bone takes its opposite side's motion.
+			if dname.begins_with("Left"):
+				dname = "Right" + dname.substr(4)
+			elif dname.begins_with("Right"):
+				dname = "Left" + dname.substr(5)
+		var s: int = src.bones.get(dname, -1)
 		if s >= 0 and tracks.has(s) and tracks[s].has("rot"):
 			bone_map[b] = s
 	var hips := dst.find_bone("Hips")
@@ -233,24 +286,32 @@ func _retarget(src: Dictionary, dst: Skeleton3D, loop: bool, pose: bool, inplace
 	var hip_offsets: Array[Vector3] = []
 	var reach: Array[Vector2] = []  # (time, how far the hands are in front of the hips)
 	var feet: Array[float] = []      # left foot - right foot, forwards (steps)
+	var toes := []                   # per frame: [left, right] toe positions (hips at the origin)
+	# "loco": the loop starts where the left foot is highest above the right
+	# (mid-swing), so every locomotion clip is in step with the others and
+	# anim/pro_locomotion.gd can blend directions and gaits without crossed legs.
+	var phase0 := _swing_phase(src, length, frames) if special == "loco" else 0.0
+	var src_drift := Vector3.ZERO
+	if phase0 > 0.0 and tracks[src_hips].has("pos"):
+		src_drift = anim.position_track_interpolate(tracks[src_hips].pos, length) \
+				- anim.position_track_interpolate(tracks[src_hips].pos, 0.0)
 	for f in frames:
 		var time := minf(f / FPS, length)
-		var src_glob := {}
-		for b: int in src_order:
-			var local: Quaternion
-			if tracks.has(b) and tracks[b].has("rot"):
-				local = anim.rotation_track_interpolate(tracks[b].rot, time)
-			else:
-				local = sk.get_bone_rest(b).basis.get_rotation_quaternion()
-			var p := sk.get_bone_parent(b)
-			src_glob[b] = (src_glob[p] * local) if p >= 0 else local
+		var raw := phase0 + time
+		var wrapped := raw > length + 1e-4
+		var st := raw - length if wrapped else minf(raw, length)  # source time
+		var src_glob := _src_glob(src, src_order, st)
 		var dst_glob := {}
 		for b: int in dst_order:
 			var p := dst.get_bone_parent(b)
 			var g: Quaternion
 			if bone_map.has(b):
 				var s: int = bone_map[b]
-				g = src_glob[s] * src_rest_glob[s].inverse() * dst_rest_glob[b]
+				var delta: Quaternion = src_glob[s] * src_rest_glob[s].inverse()
+				if mirror:
+					# Mirrored across the character's side-to-side (X) plane.
+					delta = Quaternion(delta.x, -delta.y, -delta.z, delta.w)
+				g = delta * dst_rest_glob[b]
 			else:
 				var rest_local := dst.get_bone_rest(b).basis.get_rotation_quaternion()
 				g = (dst_glob[p] * rest_local) if p >= 0 else rest_local
@@ -262,10 +323,17 @@ func _retarget(src: Dictionary, dst: Skeleton3D, loop: bool, pose: bool, inplace
 		var hips_z: float = pos[hips].z
 		reach.append(Vector2(time, maxf(pos[dst.find_bone("RightHand")].z, pos[dst.find_bone("LeftHand")].z) - hips_z))
 		feet.append(pos[dst.find_bone("LeftFoot")].z - pos[dst.find_bone("RightFoot")].z)
+		if special == "loco":
+			toes.append([pos[dst.find_bone("LeftToeBase")], pos[dst.find_bone("RightToeBase")]])
 		var src_pos: Vector3 = sk.get_bone_rest(src_hips).origin
 		if tracks[src_hips].has("pos"):
-			src_pos = anim.position_track_interpolate(tracks[src_hips].pos, time)
-		hip_offsets.append((src_pos - sk.get_bone_rest(src_hips).origin) * hip_scale)
+			src_pos = anim.position_track_interpolate(tracks[src_hips].pos, st)
+			if wrapped:
+				src_pos += src_drift
+		var hip_off := (src_pos - sk.get_bone_rest(src_hips).origin) * hip_scale
+		if mirror:
+			hip_off.x = -hip_off.x
+		hip_offsets.append(hip_off)
 
 	# Root motion: looping clips walk in place (the straight line from the
 	# first to the last frame is taken out, the sway stays).
@@ -277,6 +345,7 @@ func _retarget(src: Dictionary, dst: Skeleton3D, loop: bool, pose: bool, inplace
 		# y = forward; the model faces +Z and is turned round in enemy.gd).
 		var d2 := Vector2(-drift.x, drift.z)
 		out.set_meta("ground_dir", d2.normalized() if d2.length() > 0.01 else Vector2.ZERO)
+	var planted := []  # per frame: the lower toe's position, in place
 	for f in frames:
 		var off := hip_offsets[f]
 		if inplace:
@@ -285,6 +354,30 @@ func _retarget(src: Dictionary, dst: Skeleton3D, loop: bool, pose: bool, inplace
 			var k := float(f) / maxf(frames - 1, 1)
 			off -= hip_offsets[0].lerp(hip_offsets[0] + drift, k) * Vector3(1, 0, 1)
 		out.position_track_insert_key(pos_t, minf(f / FPS, length), dst.get_bone_rest(hips).origin + off)
+		if special == "loco":
+			var l: Vector3 = toes[f][0] + off
+			var r: Vector3 = toes[f][1] + off
+			planted.append([l, 0] if l.y < r.y else [r, 1])
+	if special == "loco":
+		# What the feet do: the planted toe's mean speed against the ground
+		# (some clips' hips travel faster or slower than their steps). The
+		# blend matches this one to the ground speed.
+		var low := INF
+		for p: Array in planted:
+			low = minf(low, (p[0] as Vector3).y)
+		var total := Vector2.ZERO
+		var n := 0
+		for f in range(1, planted.size()):
+			var a: Vector3 = planted[f - 1][0]
+			var b: Vector3 = planted[f][0]
+			if planted[f - 1][1] == planted[f][1] and a.y < low + 0.03 and b.y < low + 0.03:
+				total += Vector2(b.x - a.x, b.z - a.z) * FPS
+				n += 1
+		var foot := (total / maxi(n, 1)).length()
+		print("  feet %.2f m/s (hips %.2f)" % [foot, drift.length() / length])
+		out.set_meta("ground_speed", foot)
+	if special == "turn":
+		_strip_turn(out, rot_track.get(hips, -1))
 	_drop_still_keys(out)
 	if not loop:
 		# The strike: when a hand is furthest in front (in the first 2/3 of the
@@ -303,6 +396,67 @@ func _retarget(src: Dictionary, dst: Skeleton3D, loop: bool, pose: bool, inplace
 				steps += 1
 		out.set_meta("steps", maxi(steps, 2))
 	return out
+
+
+# Each source bone's rotation in skeleton space at `time`.
+static func _src_glob(src: Dictionary, order: Array[int], time: float) -> Dictionary:
+	var sk: Skeleton3D = src.skel
+	var anim: Animation = src.anim
+	var tracks: Dictionary = src.tracks
+	var glob := {}
+	for b: int in order:
+		var local: Quaternion
+		if tracks.has(b) and tracks[b].has("rot"):
+			local = anim.rotation_track_interpolate(tracks[b].rot, time)
+		else:
+			local = sk.get_bone_rest(b).basis.get_rotation_quaternion()
+		var p := sk.get_bone_parent(b)
+		glob[b] = (glob[p] * local) if p >= 0 else local
+	return glob
+
+
+# The time in a loop where the left foot is highest above the right one.
+static func _swing_phase(src: Dictionary, length: float, frames: int) -> float:
+	var sk: Skeleton3D = src.skel
+	var order := _parent_first(sk)
+	var lf: int = src.bones.get("LeftFoot", -1)
+	var rf: int = src.bones.get("RightFoot", -1)
+	if lf < 0 or rf < 0:
+		return 0.0
+	var best := -INF
+	var best_t := 0.0
+	for f in frames - 1:
+		var t := f / FPS
+		var pos := _bone_positions(sk, order, _src_glob(src, order, t))
+		var d: float = (pos[lf] as Vector3).y - (pos[rf] as Vector3).y
+		if d > best:
+			best = d
+			best_t = t
+	return best_t
+
+
+# A turn on the spot: the hips' yaw from the first frame is taken out of
+# the clip (it steps in place) and kept as metadata: "turn_curve" (rad, + =
+# left, one value per 1/FPS s) and "turn_total". The game turns the legs by
+# it (tps_rig.gd leg_yaw), so it can scale or cut the turn.
+static func _strip_turn(a: Animation, t: int) -> void:
+	if t < 0:
+		return
+	var n := a.track_get_key_count(t)
+	var q0: Quaternion = a.track_get_key_value(t, 0)
+	var curve := PackedFloat32Array()
+	var prev := 0.0
+	for k in n:
+		var q: Quaternion = a.track_get_key_value(t, k)
+		var f := (q * q0.inverse()) * Vector3.BACK
+		var yaw := atan2(f.x, f.z)
+		yaw = prev + wrapf(yaw - prev, -PI, PI)  # unwrapped
+		prev = yaw
+		curve.append(yaw)
+		a.track_set_key_value(t, k, (Quaternion(Vector3.UP, -yaw) * q).normalized())
+	a.set_meta("turn_curve", curve)
+	a.set_meta("turn_total", prev)
+	print("  turn %.0f deg" % rad_to_deg(prev))
 
 
 # Every bone's position (skeleton space, hips at the origin) from the
