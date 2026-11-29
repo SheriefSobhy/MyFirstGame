@@ -166,6 +166,17 @@ The download (`BagFree.rar`) is kept in `art_source/backpack/` (git-ignored).
 `tools/blender/build_backpack.py` straightens it, scales it to 0.44 m, bakes
 the ambient occlusion into the olive colour map and makes three detail levels.
 
+### Weapon attachments (made for this project)
+
+`assets/models/attachments/attachments.glb` (red dot, holographic sight, 2x /
+4x / 8x scopes, suppressor, compensator, vertical and angled foregrips,
+butt pad and cheek riser, Quickdraw pull loop) is modelled from primitives by
+`tools/blender/build_attachments.py` in Blender: original work, no
+third-party source, CC0 like the rest of the project's own art. Reticles and
+the scope lenses are drawn in code (`attachment_visuals.gd`,
+`effects/scope_overlay.gdshader`); the HUD icons (`ui/attachment_icons/`) are
+rendered from the models by `tools/make_attachment_icons.gd`.
+
 ## Sounds
 
 | File(s) | Used for | Author / pack | Source |

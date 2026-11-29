@@ -1,7 +1,8 @@
 extends Node
 ## Persistent progression, autoloaded as "Progress" and saved to
 ## user://progress.cfg (in the browser's storage on the web build):
-## XP and level, coins, the Armory's permanent upgrades and skins, daily
+## XP and level, coins, the Armory's permanent upgrades, skins and
+## attachments (owned ones, and which are on each gun), daily
 ## missions, the daily login streak, the highest wave reached on each map
 ## (map stars), lifetime stats and achievements.
 ## Every balance number is in progression_config.gd.
@@ -25,11 +26,14 @@ signal mission_completed(text: String, reward: int)
 signal achievement_unlocked(title: String, reward: int)
 ## A new star on a map (stars = how many it has now).
 signal star_earned(map_id: String, stars: int)
+## An attachment was unlocked by a Combat drop or crate (attachments_config.gd id).
+signal attachment_unlocked(id: String)
 
 const Config := preload("res://progression_config.gd")
 const Weapons := preload("res://weapon_stats.gd")
 const Maps := preload("res://maps.gd")
 const Missions := preload("res://missions/missions_config.gd")
+const Att := preload("res://attachments_config.gd")
 const SAVE_PATH := "user://progress.cfg"
 const TEST_SAVE_PATH := "user://progress_test.cfg"
 const SAVE_VERSION := 1
@@ -47,6 +51,10 @@ var upgrades := {}
 var skins_owned := {}
 ## Skin in use: weapon name -> skin id.
 var skins_equipped := {}
+## Attachments owned (attachments_config.gd ids; one buys it for every gun).
+var attachments_owned: Array = []
+## Attachments on each gun: weapon name -> {slot: id}.
+var attachments_equipped := {}
 ## Lifetime counters (STAT_KEYS).
 var stats := {}
 ## Achievement id -> true once unlocked.
@@ -64,6 +72,7 @@ var daily := {}
 var login := {"last": "", "streak": 0, "best": 0}
 ## Tests set this to pretend it's another day ("YYYY-MM-DD"; "" = the real date).
 var date_override := ""
+var _debug_all := false   # Settings.debug_unlock_all as last seen
 
 ## The match being played ({} when none): map, xp, coins, start_level,
 ## stars_before, missions (texts completed), ended.
@@ -78,6 +87,8 @@ func _ready() -> void:
 		DirAccess.remove_absolute(TEST_SAVE_PATH)
 	load_progress()
 	refresh_daily()
+	_debug_all = Settings.debug_unlock_all
+	Settings.changed.connect(_on_settings_changed)
 
 
 func _notification(what: int) -> void:
@@ -148,7 +159,7 @@ func spend(amount: int) -> bool:
 
 # --- Unlocks ------------------------------------------------------------------------
 
-## In the in-match shop. "Debug: all weapons" unlocks everything.
+## In the in-match shop. "Debug: all weapons & attachments" unlocks everything.
 func is_weapon_unlocked(weapon_name: String) -> bool:
 	return Settings.debug_unlock_all or level() >= Config.weapon_unlock_level(weapon_name)
 
@@ -210,6 +221,121 @@ func equip_skin(weapon_name: String, skin: String) -> bool:
 	save()
 	changed.emit()
 	return true
+
+
+# --- Armory: attachments ---------------------------------------------------------------
+
+## "Debug: all weapons & attachments" counts every one as owned (the saved
+## purchases are not touched).
+func owns_attachment(id: String) -> bool:
+	if Settings.debug_unlock_all:
+		return Att.LIST.has(id)
+	return id in attachments_owned
+
+
+# The debug option went off: guns lose the attachments not really owned.
+func _on_settings_changed() -> void:
+	if Settings.debug_unlock_all == _debug_all:
+		return
+	_debug_all = Settings.debug_unlock_all
+	if _debug_all:
+		changed.emit()
+		return
+	for weapon_name: String in attachments_equipped:
+		var on: Dictionary = attachments_equipped[weapon_name]
+		for slot: String in on.keys():
+			if not str(on[slot]) in attachments_owned:
+				on.erase(slot)
+	save()
+	changed.emit()
+
+
+## The player's level is high enough to buy it.
+func can_buy_attachment(id: String) -> bool:
+	return Att.LIST.has(id) and (Settings.debug_unlock_all or level() >= int(Att.LIST[id].level))
+
+
+## Buys attachment `id` (for every gun) and puts it on `weapon_name` if it fits.
+func buy_attachment(id: String, weapon_name := "") -> bool:
+	if not can_buy_attachment(id) or owns_attachment(id) or not spend(int(Att.LIST[id].price)):
+		return false
+	attachments_owned.append(id)
+	if weapon_name != "":
+		_equip(weapon_name, id)
+	save()
+	changed.emit()
+	return true
+
+
+## A Combat drop / crate: owned for good, free. Returns false if it already was.
+func unlock_attachment(id: String) -> bool:
+	if not Att.LIST.has(id) or owns_attachment(id):
+		return false
+	attachments_owned.append(id)
+	save()
+	attachment_unlocked.emit(id)
+	changed.emit()
+	return true
+
+
+## Attachments still to be won (drops and crates pick from these), by weight.
+func pick_locked_attachment() -> String:
+	var total := 0.0
+	for id: String in Att.LIST:
+		if not owns_attachment(id):
+			total += float(Att.LIST[id].weight)
+	var r := randf() * total
+	for id: String in Att.LIST:
+		if owns_attachment(id):
+			continue
+		r -= float(Att.LIST[id].weight)
+		if r <= 0.0:
+			return id
+	return ""
+
+
+## Puts an owned attachment on a gun (in its slot, replacing what was there).
+func equip_attachment(weapon_name: String, id: String) -> bool:
+	if not owns_attachment(id) or not _equip(weapon_name, id):
+		return false
+	save()
+	changed.emit()
+	return true
+
+
+func unequip_attachment(weapon_name: String, slot: String) -> void:
+	if attachments_equipped.get(weapon_name, {}).has(slot):
+		attachments_equipped[weapon_name].erase(slot)
+		save()
+		changed.emit()
+
+
+## The attachments on a gun: slot -> id (a copy; only owned ones that fit).
+func equipped_attachments(weapon_name: String) -> Dictionary:
+	var out := {}
+	var vm := _view_model(weapon_name)
+	var on: Dictionary = attachments_equipped.get(weapon_name, {})
+	for slot: String in on:
+		var id := str(on[slot])
+		if owns_attachment(id) and Att.fits(vm, id) and Att.LIST[id].slot == slot:
+			out[slot] = id
+	return out
+
+
+func _equip(weapon_name: String, id: String) -> bool:
+	if not Att.fits(_view_model(weapon_name), id):
+		return false
+	if not attachments_equipped.has(weapon_name):
+		attachments_equipped[weapon_name] = {}
+	attachments_equipped[weapon_name][Att.LIST[id].slot] = id
+	return true
+
+
+static func _view_model(weapon_name: String) -> String:
+	for w: Dictionary in Weapons.LIST:
+		if w.name == weapon_name:
+			return w.view_model
+	return ""
 
 
 # --- The match ----------------------------------------------------------------------
@@ -540,6 +666,8 @@ func _set_defaults() -> void:
 	upgrades = {}
 	skins_owned = {}
 	skins_equipped = {}
+	attachments_owned = []
+	attachments_equipped = {}
 	stats = {}
 	for k: String in STAT_KEYS:
 		stats[k] = 0
@@ -559,6 +687,8 @@ func save() -> void:
 	cfg.set_value("armory", "upgrades", upgrades)
 	cfg.set_value("armory", "skins_owned", skins_owned)
 	cfg.set_value("armory", "skins_equipped", skins_equipped)
+	cfg.set_value("armory", "attachments_owned", attachments_owned)
+	cfg.set_value("armory", "attachments_equipped", attachments_equipped)
 	cfg.set_value("stats", "stats", stats)
 	cfg.set_value("stats", "achievements", achievements)
 	cfg.set_value("stats", "best_wave", best_wave)
@@ -579,6 +709,12 @@ func load_progress() -> void:
 	upgrades = _dict(cfg.get_value("armory", "upgrades", {}))
 	skins_owned = _dict(cfg.get_value("armory", "skins_owned", {}))
 	skins_equipped = _dict(cfg.get_value("armory", "skins_equipped", {}))
+	var owned: Variant = cfg.get_value("armory", "attachments_owned", [])
+	if owned is Array:
+		for id: Variant in owned:
+			if Att.LIST.has(str(id)) and not str(id) in attachments_owned:
+				attachments_owned.append(str(id))
+	attachments_equipped = _dict(cfg.get_value("armory", "attachments_equipped", {}))
 	var saved_stats := _dict(cfg.get_value("stats", "stats", {}))
 	for k: String in STAT_KEYS:
 		stats[k] = int(saved_stats.get(k, 0))

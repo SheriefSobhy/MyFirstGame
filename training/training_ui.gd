@@ -4,12 +4,14 @@ extends Control
 ##  - TRAIN (top right, next to the pause button, or T): the training panel,
 ##    which pauses the game like the pause menu: spawn dummies, dummies
 ##    walking, unlimited ammo / grenades, reset targets, stats and head
-##    zones on/off, the three challenges with their bests, exit;
+##    zones on/off, the three challenges with their bests, attachments on
+##    the gun in hand (any that fits, to try them: not saved), exit;
 ##  - TAKE <gun> (bottom middle, or E) next to the weapon rack.
 
 const Config := preload("res://training_config.gd")
 const EnemyTypes := preload("res://enemy_types.gd")
 const Weapons := preload("res://weapon_stats.gd")
+const AttCfg := preload("res://attachments_config.gd")
 const THEME := preload("res://ui/theme.tres")
 const COLOR_GOLD := Color(1.0, 0.8, 0.35)
 const COLOR_GREEN := Color(0.55, 0.95, 0.55)
@@ -25,6 +27,8 @@ var panel: Control
 var stop_button: Button
 var toggles := {}             # name -> CheckButton
 var challenge_buttons := {}   # id -> Button
+var attachment_buttons := {}  # slot -> Button (cycles that slot on the gun in hand)
+var _att_title: Label
 var _stats_timer := 0.0
 
 
@@ -163,6 +167,30 @@ func refresh() -> void:
 		var best := Config.format_best(id, Settings.training_best(id))
 		challenge_buttons[id].text = "%s\nBest: %s" % [c.name, best]
 	stop_button.visible = training.challenge != ""
+	_refresh_attachments()
+
+
+func _refresh_attachments() -> void:
+	var p: Node = training.player
+	var w: Dictionary = p.current_weapon()
+	_att_title.text = "Attachments: %s" % w.name
+	for slot: String in attachment_buttons:
+		var b: Button = attachment_buttons[slot]
+		var ids: Array = AttCfg.for_slot(w.view_model, slot)
+		b.visible = not ids.is_empty()
+		var id: String = p.attachment(p.weapon_index, slot)
+		b.text = "%s\n%s" % [AttCfg.SLOT_NAMES[slot], AttCfg.LIST[id].short if id != "" else "None"]
+
+
+## The next attachment for `slot` on the gun in hand (None, then each that
+## fits, round again). Training only: the Armory's choice is not changed.
+func cycle_attachment(slot: String) -> void:
+	var p: Node = training.player
+	var i: int = p.weapon_index
+	var options: Array = [""] + AttCfg.for_slot(Weapons.LIST[i].view_model, slot)
+	var at := options.find(p.attachment(i, slot))
+	p.set_attachment(i, slot, options[(at + 1) % options.size()])
+	_refresh_attachments()
 
 
 func _build_panel(touch: bool) -> void:
@@ -257,6 +285,23 @@ func _build_panel(touch: bool) -> void:
 		training.stop_challenge()
 		refresh())
 	challenges.add_child(stop_button)
+
+	# Attachments on the gun in hand (tap to go through what fits).
+	_att_title = _label("Attachments", 26, COLOR_GREEN)
+	box.add_child(_att_title)
+	var att_row := HBoxContainer.new()
+	att_row.add_theme_constant_override("separation", 8)
+	box.add_child(att_row)
+	for slot: String in AttCfg.SLOTS:
+		var b := _button("", 18)
+		b.name = "Attach_" + slot
+		b.custom_minimum_size = Vector2(0, 58)
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		b.pressed.connect(cycle_attachment.bind(slot))
+		att_row.add_child(b)
+		attachment_buttons[slot] = b
+	var att_info := _label("Try any attachment here (practice only, not saved). Buy them in the Armory.", 16, Color(1, 1, 1, 0.6))
+	box.add_child(att_info)
 
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER

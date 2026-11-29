@@ -76,7 +76,8 @@ GUNS = {
     "sniper": {
         "zip": "sniper.zip", "turn": 90, "length": 1.15, "grip": (0.32, 0.35), "shift": (-0.074, -0.036), "tris": 7000,
         "drop": ["bullet"],
-        "parts": {"bolt": ["bolt", "boltrear"], "mag": ["clip"], "trigger": ["trigger"]},
+        "parts": {"bolt": ["bolt", "boltrear"], "mag": ["clip"], "trigger": ["trigger"],
+                  "scope": ["scope"]},  # its own part: a mounted 4x / 8x hides it
         "specgloss": True,
     },
     "lmg": {

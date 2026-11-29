@@ -136,6 +136,8 @@ func _on_start() -> void:
 	elapsed = 0.0
 	objective.begin()
 	hud.show_banner(mission.name, Missions.TYPE_NAMES[mission.type])
+	if randf() < AttCfg.CRATE_MISSION_CHANCE:
+		request_crate()  # an attachment crate somewhere on the map
 
 
 ## The mission is over: success or failure, with the reason shown.

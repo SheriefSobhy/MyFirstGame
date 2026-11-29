@@ -150,7 +150,7 @@ func _build_extra_rows() -> void:
 	box.add_child(controls_row)
 	box.move_child(controls_row, cam_row.get_index() + 1)
 
-	# A debug option under the others: only shown with "Debug: all weapons" on.
+	# A debug option under the others: only shown with "Debug: all weapons & attachments" on.
 	tuning_button = Button.new()
 	tuning_button.name = "DebugCameraTuning"
 	tuning_button.text = "Debug: camera tuning"

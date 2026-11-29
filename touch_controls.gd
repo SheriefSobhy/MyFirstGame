@@ -10,6 +10,8 @@ extends Control
 ##    person only: SWAP (camera over the other shoulder).
 ## Each finger is tracked by its touch index, so you can move, look and
 ## shoot at the same time. Only shown on touch screen devices.
+## A tap on the HUD's weapon panel opens the attachment panel (a finger that
+## starts there and drags off still looks around).
 ##
 ## Layout: buttons can be moved and resized (Settings > Customize Controls,
 ## ui/controls_editor.gd, saved in Settings.touch_layout), the whole set can
@@ -50,13 +52,21 @@ const WHEEL_FONT_SIZE := 20
 const COLOR_WHEEL := Color(0, 0, 0, 0.45)
 const COLOR_WHEEL_PICK := Color(1, 0.8, 0.3, 0.55)
 const COLOR_DISABLED := Color(1, 1, 1, 0.25)
+## A finger on the weapon panel moving this far (pixels) is looking, not tapping.
+const PANEL_TAP_SLOP := 24.0
 const Weapons := preload("res://weapon_stats.gd")
+
+## The weapon panel was tapped (hud.gd opens the attachment panel).
+signal weapon_panel_tapped
 
 ## Show the controls even without a touch screen (handy for testing on PC).
 @export var force_show := false
 
 ## The player to control; assigned by main.gd.
 var player: Node
+## The HUD's weapon slots (hud.gd sets it); null = nothing to tap.
+var weapon_panel: Control
+var _panel_start := Vector2.ZERO
 ## Controls (like the pause button) whose touches are left to the GUI.
 var blockers: Array[Control] = []
 ## The tutorial points at a button (or "joy") with a pulsing ring; "" = none.
@@ -168,6 +178,9 @@ func _press(pos: Vector2) -> String:
 				_joy_knob = _joy_center + offset
 				player.touch_move = offset / JOY_RADIUS
 				return "joy"
+			elif _on_weapon_panel(pos) and not _fingers.has("panel"):
+				_panel_start = pos
+				return "panel"
 			elif not _fingers.has("look"):
 				return "look"
 	return ""
@@ -198,7 +211,14 @@ func _touch_up(index: int, pos: Vector2) -> void:
 			player.throw_grenade()
 		"switch":
 			_release_switch(pos)
+		"panel":
+			if _on_weapon_panel(pos) and pos.distance_to(_panel_start) < PANEL_TAP_SLOP:
+				weapon_panel_tapped.emit()
 	queue_redraw()
+
+
+func _on_weapon_panel(pos: Vector2) -> bool:
+	return weapon_panel != null and weapon_panel.is_visible_in_tree() and weapon_panel.get_global_rect().has_point(pos)
 
 
 func _touch_drag(index: int, pos: Vector2) -> void:
@@ -210,6 +230,10 @@ func _touch_drag(index: int, pos: Vector2) -> void:
 	var last_pos: Vector2 = _fingers[role].pos
 	_fingers[role] = {"index": index, "pos": pos}
 	match role:
+		"panel":
+			if pos.distance_to(_panel_start) >= PANEL_TAP_SLOP and not _fingers.has("look"):
+				_fingers["look"] = _fingers[role]
+				_fingers.erase(role)
 		"joy":
 			var offset := (pos - _joy_center).limit_length(JOY_RADIUS)
 			_joy_knob = _joy_center + offset

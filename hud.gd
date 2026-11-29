@@ -17,6 +17,11 @@ signal shop_ready
 
 const CombatFeedback := preload("res://combat_feedback.gd")
 const WeaponPanel := preload("res://ui/weapon_panel.gd")
+const AttachmentPanel := preload("res://ui/attachment_panel.gd")
+const AttCfg := preload("res://attachments_config.gd")
+## Scope overlay reticles (effects/scope_overlay.gdshader `reticle`): only
+## the Sniper's own scope is full-screen now.
+const SCOPE_RETICLES := {"sniper": 0}
 ## The crosshair: four thin ticks round an open centre (px at 720p).
 const CROSS_GAP := 4.0
 const CROSS_LENGTH := 7.0
@@ -63,6 +68,11 @@ var is_game_over := false
 ## The weapon slots at the bottom centre (ui/weapon_panel.gd); main.gd sets
 ## its player.
 var weapon_panel: WeaponPanel
+## The in-match attachment panel (ui/attachment_panel.gd) and the pause
+## menu's button for it.
+var attachment_panel: AttachmentPanel
+var attachments_button: Button
+var _attachments_from_pause := false
 ## Hit markers, headshot / kill streak popups, damage numbers and the
 ## low-health effects (combat_feedback.gd). Drawn over the 3D view, under
 ## the touch controls and the rest of the HUD.
@@ -130,6 +140,55 @@ func _ready() -> void:
 	%OverMenuButton.pressed.connect(main_menu_requested.emit)
 	# Touches on the pause button shouldn't also turn the view.
 	touch_controls.blockers.append(pause_button)
+	_build_attachment_panel()
+
+
+func _build_attachment_panel() -> void:
+	attachment_panel = AttachmentPanel.new()
+	add_child(attachment_panel)
+	attachment_panel.closed.connect(_on_attachments_closed)
+	touch_controls.weapon_panel = weapon_panel
+	touch_controls.weapon_panel_tapped.connect(open_attachments)
+	attachments_button = Button.new()
+	attachments_button.name = "AttachmentsButton"
+	attachments_button.text = "Attachments"
+	attachments_button.custom_minimum_size = Vector2(300, 64)
+	attachments_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	attachments_button.pressed.connect(open_attachments)
+	resume_button.add_sibling(attachments_button)
+
+
+## The attachment panel for the gun in hand: from a tap on the weapon panel
+## (pauses the game) or from the pause menu (goes back to it on closing).
+func open_attachments() -> void:
+	var player: Node = weapon_panel.player
+	if player == null or player.is_dead or is_game_over or attachment_panel.visible \
+			or shop.visible or revive_screen.visible or settings_menu.visible:
+		return
+	_attachments_from_pause = pause_menu.visible
+	if get_tree().paused and not _attachments_from_pause:
+		return  # something else holds the pause (briefing, training panel...)
+	get_tree().paused = true
+	touch_controls.reset()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_was_captured = false
+	pause_menu.visible = false
+	pause_button.visible = false
+	attachment_panel.player = player
+	attachment_panel.open(player.held_index())
+
+
+func _on_attachments_closed() -> void:
+	if is_game_over:
+		return
+	if _attachments_from_pause:
+		pause_menu.visible = true
+		_focus(resume_button)
+		return
+	pause_button.visible = true
+	get_tree().paused = false
+	if not DisplayServer.is_touchscreen_available():
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 func _process(delta: float) -> void:
@@ -162,6 +221,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if shop.visible:
 		close_shop()
+	elif attachment_panel.visible:
+		attachment_panel.close()
 	elif settings_menu.visible:
 		settings_menu.close()
 	elif get_tree().paused:
@@ -658,17 +719,28 @@ func set_scoped(scoped: bool) -> void:
 	_update_crosshair()
 
 
-## Aiming with any weapon: the sights (or the scope) replace the crosshair.
-## Iron sights also get a small dot, so the exact aim point stays clear.
-## sight "tpp" (third person, over the shoulder): the crosshair stays.
+## Aiming with any weapon (first or third person): the sights replace the
+## crosshair (PUBG). Iron sights also get a small dot, so the exact aim point
+## stays clear. "scope:sniper" is the Sniper's own full-screen scope; the
+## scope attachments ("lens:<id>") are 3D models with their reticle drawn in
+## the lens (player.gd, effects/lens_view.gdshader).
 func set_aiming(aiming: bool, sight := "iron") -> void:
 	_aiming = aiming
 	_sight = sight
+	if aiming and sight.begins_with("scope:"):
+		set_scope_reticle(sight.trim_prefix("scope:"))
 	_update_crosshair()
 
 
+## The full-screen scope overlay's reticle (the Sniper's own scope).
+func set_scope_reticle(kind: String) -> void:
+	var mat := scope_overlay.material as ShaderMaterial
+	mat.set_shader_parameter("reticle", SCOPE_RETICLES.get(kind, 0))
+	mat.set_shader_parameter("radius", 0.46)
+
+
 func _update_crosshair() -> void:
-	crosshair.visible = (not _aiming or _sight == "tpp") and not scope_overlay.visible and not is_game_over
+	crosshair.visible = not _aiming and not scope_overlay.visible and not is_game_over
 	aim_dot.visible = _aiming and _sight == "iron" and not is_game_over
 
 
@@ -703,6 +775,7 @@ func show_game_over(waves: int, kills: int, score: int, best: int, new_best: boo
 	crosshair.visible = false
 	weapon_panel.visible = false
 	scope_overlay.visible = false
+	attachment_panel.visible = false
 	touch_controls.visible = false
 	aim_dot.visible = false
 	pause_button.visible = false

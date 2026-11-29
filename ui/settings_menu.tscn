@@ -201,7 +201,7 @@ custom_minimum_size = Vector2(0, 56)
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 1, 1, 0.6)
 theme_override_font_sizes/font_size = 20
-text = "Debug: all weapons"
+text = "Debug: all weapons & attachments"
 
 [node name="DebugReset" type="Button" parent="Panel/Scroll/Box/BottomRow"]
 unique_name_in_owner = true

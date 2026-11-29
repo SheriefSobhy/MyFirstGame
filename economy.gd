@@ -57,7 +57,7 @@ const ARMOR_ABSORB := 0.7
 
 ## The weapons you start every match with, in every mode (weapon_stats.gd
 ## names): the AK as primary plus the pistol as secondary. Settings
-## "Debug: all weapons" gives every weapon instead.
+## "Debug: all weapons & attachments" gives every weapon instead.
 const START_WEAPONS := ["AK Rifle", "Pistol"]
 ## The start weapon in hand when a match begins.
 const START_PRIMARY := "AK Rifle"

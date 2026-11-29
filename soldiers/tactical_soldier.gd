@@ -423,15 +423,16 @@ func _player_sprinting() -> bool:
 
 ## The player fired at `pos` (soldiers_mode.gd, every shot): heard within
 ## GUNSHOT_HEAR m with a clear line, GUNSHOT_HEAR_BLOCKED x that through walls.
-func hear_gunshot(pos: Vector3) -> void:
+## loud: x those ranges (a suppressor's attachments_config.gd "hear").
+func hear_gunshot(pos: Vector3, loud := 1.0) -> void:
 	if state == State.DEAD:
 		return
 	if awareness == Aware.COMBAT and _heard_shot_time < 0.4:
 		return  # a burst: once is enough
 	var d := global_position.distance_to(pos)
-	if d > Cfg.GUNSHOT_HEAR:
+	if d > Cfg.GUNSHOT_HEAR * loud:
 		return
-	if d > Cfg.GUNSHOT_HEAR * Cfg.GUNSHOT_HEAR_BLOCKED:
+	if d > Cfg.GUNSHOT_HEAR * Cfg.GUNSHOT_HEAR_BLOCKED * loud:
 		var q := PhysicsRayQueryParameters3D.create(pos + Vector3.UP * 1.5,
 				global_position + Vector3.UP * stats.height * 0.85, 1, _sight_exclusions())
 		if not get_world_3d().direct_space_state.intersect_ray(q).is_empty():

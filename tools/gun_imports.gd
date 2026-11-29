@@ -1,7 +1,8 @@
 extends SceneTree
 ## Last step of the gun / arms build (tools/blender/build_guns.bat): import
 ## settings for the first-person models in assets/models/guns/ and arms/,
-## and the third-person backpack in gear/ (build_backpack.bat).
+## the third-person backpack in gear/ (build_backpack.bat) and the weapon
+## attachments in attachments/ (build_attachments.bat).
 ##  - .glb: no generated LODs (the three detail levels are separate files),
 ##    no shadow meshes or lightmap UVs (view models cast no shadows), tangents
 ##    on (normal maps);
@@ -9,7 +10,8 @@ extends SceneTree
 ## Returns 0; prints what it changed. Run `godot --headless --import` after.
 ##   godot --headless --path . --script res://tools/gun_imports.gd
 
-const DIRS := ["res://assets/models/guns/", "res://assets/models/arms/", "res://assets/models/gear/"]
+const DIRS := ["res://assets/models/guns/", "res://assets/models/arms/", "res://assets/models/gear/",
+		"res://assets/models/attachments/"]
 
 
 func _initialize() -> void:
