@@ -15,7 +15,6 @@ All at 1K resolution: albedo (`_diff`), normal (`_nor_gl`) and roughness (`_roug
 | Asset | Used for | Source |
 | --- | --- | --- |
 | Lonely Road Afternoon (Pure Sky) HDRI | Sky and ambient light | https://polyhaven.com/a/lonely_road_afternoon_puresky |
-| Concrete Floor Worn 001 | Yard floor | https://polyhaven.com/a/concrete_floor_worn_001 |
 | Factory Brick | Perimeter walls, warehouse A | https://polyhaven.com/a/factory_brick |
 | Concrete Wall 008 | Warehouse B, ramp, barriers | https://polyhaven.com/a/concrete_wall_008 |
 | Rusty Corrugated Iron | Shipping containers | https://polyhaven.com/a/rusty_corrugated_iron |
@@ -74,8 +73,27 @@ charging handle, pump, feed cover, cylinder), reduced to three detail levels,
 and textures resized and re-encoded as WebP. The rifle's optic was removed (the
 game adds its own reflex sight), and the revolver's flashlight, red dot and
 loose rounds were removed. The sniper's spec/gloss maps were converted to
-metal/rough. The rifle, AK and SMG models have no textures (flat material
-colours).
+metal/rough. The rifle, AK and SMG models come without textures (flat material
+colours): `tools/blender/gun_bake.py` unwraps them and bakes colour,
+metal/roughness and normal maps (CC0 textures below).
+
+### Floor textures: ambientCG (CC0, https://ambientcg.com)
+
+[Concrete040](https://ambientcg.com/view?id=Concrete040) (yard, warehouse and
+training floors) and [Asphalt026C](https://ambientcg.com/view?id=Asphalt026C)
+(town road). The colour maps were darkened / brightened to the brightness of
+the texture they replaced, and some maps downsized to 512 px.
+
+### Gun surface textures: ambientCG (CC0, https://ambientcg.com)
+
+Baked into the Assault Rifle, AK Rifle and SMG textures by
+`tools/blender/gun_bake.py` (the 1K JPG downloads are kept in
+`art_source/ambientcg/`, git-ignored):
+[Metal009](https://ambientcg.com/view?id=Metal009),
+[Metal032](https://ambientcg.com/view?id=Metal032),
+[Plastic010](https://ambientcg.com/view?id=Plastic010),
+[Plastic008](https://ambientcg.com/view?id=Plastic008),
+[Wood027](https://ambientcg.com/view?id=Wood027).
 
 ### Enemies: Adobe Mixamo (https://www.mixamo.com)
 
@@ -117,7 +135,7 @@ It merges these models into a few vertex-coloured meshes (in `level/generated/to
 | `kenney/sedan`, `suv`, `van`, `police`, `truck`, `taxi`, `hatchbackSports` | Town cars, and the truck in the warehouse yard | Kenney, Car Kit (license in `kenney/carkit_License.txt`) | https://kenney.nl/assets/car-kit |
 
 Both maps also reuse assets listed elsewhere on this page:
-- the Poly Haven textures (asphalt and pavement are the concrete floor and wall textures, re-tinted);
+- the floor textures (Concrete040, Asphalt026C, see below) and the Poly Haven concrete wall (pavement), re-tinted;
 - the props (barrels, crates, pallets, tyres, jerrycans);
 - the yard's distant skyline.
 
@@ -228,4 +246,5 @@ These were made for this project, so no license applies:
 - The baked lighting (`main.lmbake`, `main.exr`), made with Godot's LightmapGI.
 - The map pictures on the map selection screen (`ui/thumbnails/`), rendered from the game by `tools/make_thumbnails.gd`.
 - The hit marker tick, headshot ring, kill sound and heartbeat, the Combat soldiers' radio blip, and the missions' C4 beep, radio call, helicopter rotor and car engine, are synthesized in code by `effects/synth_sounds.gd` (no audio files).
+- The gunshot room tail (open echo / indoor reverb), the bullet whizz and the positional gunfire are synthesized in code by `effects/synth_sounds.gd` and `enemy.gd` (no audio files). The gunshot crack samples are the existing CC0 recordings listed under "Sounds".
 - The modular level kit (`assets/models/kit/kit.glb`: walls, pillars, shed, containers, barriers, crates, dumpsters, roof trusses, pipes, signs) and its textures (`assets/textures/kit/`), made in Blender by `tools/blender/build_kit.py`. The atlas cells are resized copies of the CC0 Poly Haven textures listed above (factory brick, concrete wall 008, rusty corrugated iron, rusty metal 02, rough wood); the sign faces and the baked ambient occlusion are generated.

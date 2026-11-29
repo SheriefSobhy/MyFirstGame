@@ -23,8 +23,9 @@ const BAND_COLOR := Color(0.1, 0.75, 1.0)
 ## that bone at rest, skeleton space (x = left, y = up, z = forward, metres),
 ## and its tilt (degrees, + = top away from the back).
 const PACK_SCENE := "res://assets/models/gear/backpack_%s.glb"
-const PACK_OFFSET := Vector3(0.0, -0.09, -0.13)
-const PACK_TILT := 6.0
+const PACK_OFFSET := Vector3(0.0, -0.13, -0.07)
+const PACK_TILT := 5.0
+const PACK_SIZE := 0.92       # x the model's real size
 
 # --- Locomotion (lower body) ------------------------------------------------------
 
@@ -47,7 +48,7 @@ const BACK_RATE := Vector2(0.55, 2.8)
 ## moonwalk from the side) or the walk-back clip sped up (false).
 const BACK_RUN := false
 const LEG_SLEW := 9.0          # rad/s, how fast the legs turn to a new direction
-const GAIT_FADE := 0.22        # s, cross-fade between idle / forward / back
+const GAIT_FADE := 0.26        # s, cross-fade between idle / forward / back
 ## Standing still, turning the camera: the legs keep their direction until
 ## the aim is this far from them, then step round at LEG_TURN_RATE.
 const LEG_TURN_START := deg_to_rad(60.0)
@@ -59,6 +60,10 @@ const JUMP_TAKEOFF := 0.85
 const JUMP_TOP := 1.25
 const JUMP_RATE := 0.6         # clip seconds per second in the air
 const AIR_DELAY := 0.12        # s off the floor before the jump pose shows
+## Landing: after at least LAND_AIR s in the air, standing still, the legs
+## give for LAND_TIME s (a short blend into the crouch and back out).
+const LAND_AIR := 0.35
+const LAND_TIME := 0.14
 
 # --- Upper body ---------------------------------------------------------------
 
@@ -127,6 +132,10 @@ const CAM_FOLLOW := 18.0       # 1/s, the pivot's position lag
 const CAM_SWAP := 8.0          # 1/s, shoulder swap slide
 const CAM_RADIUS := 0.2        # m, the camera's collision sphere
 const CAM_RETURN := 5.0        # 1/s, back out after a wall (pulling in is instant)
+## Pitch limits in third person and in every sight / scope view (degrees,
+## PUBG-like): the shoulder camera never swings under or over the character.
+const PITCH_UP := 70.0
+const PITCH_DOWN := 75.0
 const CAM_MIN_DISTANCE := 0.35 # closer than this the character is hidden
 const CAM_MASK := 1            # what the camera can't go through (enemies excluded)
 ## Camera Tuning sliders: key -> [label, min, max, default, unit].
@@ -160,3 +169,25 @@ const SPREAD := 0.6
 const FLASH_ENERGY := 0.8
 const FLASH_RANGE := 1.8
 const FLASH_TIME := 0.03
+
+# --- Sight view (aiming down the sights in third person) --------------------------
+
+## PUBG way: the camera moves to the character's eyes (player.gd ADS_TIME)
+## and the body's own gun is placed in front of them exactly as the
+## first-person gun would be (player.gd sight_transform: line-up, sway,
+## breathing, recoil, real size), so iron sights / red dot / scope line up at
+## the screen centre. The arms stay (two-bone IK onto the gun); the head,
+## helmet and backpack hide. Eyes: this far up / forward of the Head bone
+## (skeleton space at rest, metres).
+const EYE_OFFSET := Vector3(0.0, 0.095, 0.1)
+## The head and gear hide (and the sight arms show) past this sight blend.
+const SIGHT_HIDE := 0.3
+## In the sight view the body's arms are swapped for the first-person arms
+## (assets/models/arms/arms_<lod>.glb, build_arms.py), skinned onto the same
+## skeleton: sharp sleeves and hands up close.
+const SIGHT_ARMS := "res://assets/models/arms/arms_%s.glb"
+## Eye to grip (m) in the sight view where it differs from the first-person
+## ads_distance, per hold: handguns at arm's length (isosceles stance; at the
+## first-person 0.4 m the elbows came up beside the camera). The gun moves
+## along the view line, so the sights stay on the centre.
+const SIGHT_GRIP := {"handgun": 0.36, "pistol": 0.36}

@@ -24,6 +24,7 @@ const Cfg := preload("res://tps/tps_config.gd")
 const FINGERS := ["Index", "Middle", "Ring", "Pinky"]
 const FINGER_BEND := [75.0, 95.0, 65.0]
 const THUMB_BEND := [25.0, 35.0, 40.0]
+const MAX_COLLARBONE := deg_to_rad(28.0)
 
 # Inputs (world space unless noted).
 var frame := Basis()          # the body: x = right, y = up, z = forward
@@ -38,6 +39,14 @@ var aiming := 0.0             # 0..1
 var sprint := 0.0             # 0..1
 var lower := 0.0              # 0..1 (switching)
 var recoil := 0.0
+## Sight view (player.gd sight_blend): 0 = shoulder aim, 1 = the gun at
+## `camera` * `sight_local` (the first-person line-up), the head collapsed
+## once over Cfg.SIGHT_HIDE.
+var sight := 0.0
+var sight_local := Transform3D()
+var camera: Camera3D
+## Output: the eyes (world), from the posed Head bone before it is hidden.
+var eye := Vector3.ZERO
 var gun_aim := 1.0            # 1 = aimed, 0 = follows `follow_hand`
 var follow_hand := "Right"
 var ik := {"Right": 1.0, "Left": 1.0}
@@ -48,6 +57,8 @@ var view: Node3D
 var twist := 0.0
 
 var _hips := -1
+var _head := -1
+var _eye_local := Vector3.ZERO  # the eyes in the Head bone's rest frame
 var _spine: Array[int] = []
 var _sides := {}
 var _hand_to_gun := {}        # "Right"/"Left" -> Transform3D (world, hand -> gun)
@@ -56,6 +67,11 @@ var _hand_to_gun := {}        # "Right"/"Left" -> Transform3D (world, hand -> gu
 func _ready() -> void:
 	var skel := get_skeleton()
 	_hips = skel.find_bone("Hips")
+	_head = skel.find_bone("Head")
+	if _head >= 0:
+		# Model faces +Z: the eyes are up and forward of the Head bone.
+		var hr := skel.get_bone_global_rest(_head)
+		_eye_local = hr.basis.orthonormalized().inverse() * Cfg.EYE_OFFSET
 	for b in ["Spine", "Spine1", "Spine2"]:
 		_spine.append(skel.find_bone(b))
 	for side in ["Right", "Left"]:
@@ -137,6 +153,15 @@ func _process_modification() -> void:
 	var down := -deg_to_rad(Cfg.LOWER_TURN) * maxf(lower, 0.0 if two_hands else sprint * 0.6)
 	aimed = Basis(aimed.z, down) * aimed
 	var aim_xf := Transform3D(aimed, anchor - aimed.x * recoil * Cfg.RECOIL_BACK)
+	if _head >= 0:
+		var hp := skel.get_bone_global_pose(_head)
+		eye = sk_xf * (hp.origin + hp.basis.orthonormalized() * _eye_local)
+	if sight > 0.001 and camera != null:
+		# Sight view: the first-person line-up from this frame's camera (set
+		# before the skeleton updates), so the sights sit exactly at the centre.
+		var sx := camera.global_transform * sight_local
+		sx.basis = sx.basis.orthonormalized()
+		aim_xf = aim_xf.interpolate_with(sx, sight)
 	if two_hands and sprint > 0.001:
 		# Carried low across the chest: grip in the right palm, the barrel
 		# along SPRINT_DIR in the chest's frame (the way the run faces).
@@ -167,6 +192,11 @@ func _process_modification() -> void:
 			var hand_w := sk_xf * skel.get_bone_global_pose(_sides[side].hand)
 			_hand_to_gun[side] = hand_w.affine_inverse() * gun_xf
 
+	# 5. Sight view: the head out of the camera's way (its vertices collapse
+	# onto the neck; the pose is rebuilt every frame).
+	if sight > Cfg.SIGHT_HIDE and _head >= 0:
+		skel.set_bone_pose_scale(_head, Vector3.ONE * 0.001)
+
 
 # The palm's centre (skeleton space) of a hand as the clip poses it.
 func _palm(skel: Skeleton3D, side: String) -> Vector3:
@@ -188,6 +218,7 @@ static func _gun_basis(fwd: Vector3) -> Basis:
 # Rest data for one arm, skeleton space (as fp_arms.gd).
 func _chain(skel: Skeleton3D, side: String) -> Dictionary:
 	var c := {
+		"clav": skel.find_bone(side + "Shoulder"),
 		"upper": skel.find_bone(side + "Arm"),
 		"lower": skel.find_bone(side + "ForeArm"),
 		"hand": skel.find_bone(side + "Hand"),
@@ -212,6 +243,7 @@ func _chain(skel: Skeleton3D, side: String) -> Dictionary:
 	c.l2 = lower_rest.origin.distance_to(hand_rest.origin)
 	c.upper_dir = upper_rest.basis.inverse() * (lower_rest.origin - upper_rest.origin)
 	c.lower_dir = lower_rest.basis.inverse() * (hand_rest.origin - lower_rest.origin)
+	c.lower_to_hand_rest = (lower_rest.basis.inverse() * hand_rest.basis).orthonormalized()
 	var side_axis := f.cross(palm)
 	c.fingers = []
 	for fname in FINGERS:
@@ -238,10 +270,25 @@ func _solve(skel: Skeleton3D, c: Dictionary, tg: Transform3D, pole: Vector3, w: 
 	var tb := tg.basis.orthonormalized()
 	var hand_basis: Basis = (Basis(tb.x, tb.y, tb.z) * (c.frame_inv as Basis) * (c.hand_rest as Basis)).orthonormalized()
 	var wrist: Vector3 = tg.origin - hand_basis * (c.palm_local as Vector3)
-	var up_g := skel.get_bone_global_pose(c.upper)
-	var shoulder := up_g.origin
 	var l1: float = c.l1
 	var l2: float = c.l2
+	# Collarbone: swings forward (up to MAX_COLLARBONE) when the arm can't
+	# reach (handguns at arm's length, the shotgun's pump in the sight view).
+	var reach := (l1 + l2) * 0.985
+	var up0 := skel.get_bone_global_pose(c.upper).origin
+	if w > 0.001 and up0.distance_to(wrist) > reach and c.clav >= 0:
+		var cg := skel.get_bone_global_pose(c.clav)
+		var from := up0 - cg.origin
+		var axis := from.cross(wrist - cg.origin)
+		if axis.length_squared() > 1e-8:
+			axis = axis.normalized()
+			var angle := 0.0
+			while angle < MAX_COLLARBONE and (cg.origin + from.rotated(axis, angle)).distance_to(wrist) > reach:
+				angle += MAX_COLLARBONE / 6.0
+			cg.basis = Basis(axis, angle * w) * cg.basis
+			skel.set_bone_global_pose(c.clav, cg)
+	var up_g := skel.get_bone_global_pose(c.upper)
+	var shoulder := up_g.origin
 	var d := clampf(shoulder.distance_to(wrist), absf(l1 - l2) + 0.01, l1 + l2 - 0.001)
 	var dir := (wrist - shoulder).normalized()
 	var a := (l1 * l1 - l2 * l2 + d * d) / (2.0 * d)
@@ -259,6 +306,15 @@ func _solve(skel: Skeleton3D, c: Dictionary, tg: Transform3D, pole: Vector3, w: 
 	var lo_g := skel.get_bone_global_pose(c.lower)
 	var lb := lo_g.basis.orthonormalized()
 	var l_new := _aim(lb, lb * (c.lower_dir as Vector3), hand_at - lo_g.origin)
+	# Half of the wrist's twist goes to the forearm (as fp_arms.gd): no
+	# candy-wrapper wrists, which show up close in the sight view.
+	var want_local: Basis = (l_new.inverse() * hand_basis) * (c.lower_to_hand_rest as Basis).inverse()
+	var q := want_local.get_rotation_quaternion()
+	var ax: Vector3 = (c.lower_dir as Vector3).normalized()
+	var proj := ax * Vector3(q.x, q.y, q.z).dot(ax)
+	var twist_q := Quaternion(proj.x, proj.y, proj.z, q.w)
+	if twist_q.length_squared() > 1e-8:
+		l_new = (l_new * Basis(Quaternion.IDENTITY.slerp(twist_q.normalized(), 0.5))).orthonormalized()
 	skel.set_bone_global_pose(c.lower, Transform3D(_blend(lb, l_new, w), lo_g.origin))
 	var ha_g := skel.get_bone_global_pose(c.hand)
 	skel.set_bone_global_pose(c.hand, Transform3D(_blend(ha_g.basis.orthonormalized(), hand_basis, w), ha_g.origin))

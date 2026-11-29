@@ -8,6 +8,11 @@ const Config := preload("res://progression_config.gd")
 const CAMO_COLORS := [Color(0.16, 0.2, 0.11), Color(0.36, 0.4, 0.22), Color(0.45, 0.36, 0.24), Color(0.08, 0.08, 0.07)]
 
 static var _camo: Texture2D
+static var _means := {}   # albedo texture -> its average linear brightness
+## The baked guns' material (tools/blender/gun_bake.py names it).
+const BAKED := "gun"
+## A skin's colour on a baked gun: this much of its brightness.
+const BAKED_SHADE := 0.62
 
 
 ## Puts skin `skin_id` on every mesh under `model` ("standard" = no change).
@@ -33,6 +38,18 @@ static func skinned(source: Material, skin: Dictionary) -> Material:
 	var target: Color = skin.color * shade
 	target.a = base.a
 	mat.albedo_color = base.lerp(target, skin.mix)
+	# A baked gun has its colours in a dark texture: tinting that would hardly
+	# show, so the tint is scaled up by the texture's own average (the grain and
+	# wear stay). The skin's metal / rough values replace the maps.
+	if mat.resource_name == BAKED and mat.albedo_texture != null:
+		var want := Color(skin.color.r * BAKED_SHADE, skin.color.g * BAKED_SHADE, skin.color.b * BAKED_SHADE).srgb_to_linear()
+		var mean := _mean_of(mat.albedo_texture)
+		var lifted := Color(want.r / mean, want.g / mean, want.b / mean).linear_to_srgb()
+		mat.albedo_color = Color.WHITE.lerp(lifted, skin.mix)
+		if skin.metallic >= 0.0:
+			mat.metallic_texture = null
+		if skin.roughness >= 0.0:
+			mat.roughness_texture = null
 	if skin.metallic >= 0.0:
 		mat.metallic = skin.metallic
 	if skin.roughness >= 0.0:
@@ -43,6 +60,24 @@ static func skinned(source: Material, skin: Dictionary) -> Material:
 		mat.uv1_triplanar = true
 		mat.uv1_scale = Vector3.ONE * 2.5
 	return mat
+
+
+# Average linear brightness of a texture (its unused black parts left out).
+static func _mean_of(tex: Texture2D) -> float:
+	if not _means.has(tex):
+		var sum := 0.0
+		var n := 0
+		var img := tex.get_image()
+		if img != null and (not img.is_compressed() or img.decompress() == OK):
+			img.resize(48, 48, Image.INTERPOLATE_BILINEAR)
+			for y in 48:
+				for x in 48:
+					var l := img.get_pixel(x, y).srgb_to_linear().get_luminance()
+					if l > 0.004:
+						sum += l
+						n += 1
+		_means[tex] = maxf(sum / n, 0.01) if n > 0 else 0.05
+	return _means[tex]
 
 
 ## 128x128 four-colour camouflage, made once.

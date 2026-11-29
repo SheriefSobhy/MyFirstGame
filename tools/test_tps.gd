@@ -276,28 +276,134 @@ func _test_aim_and_scope() -> void:
 	var cam: Camera3D = player.camera
 	player._aim_wanted = true
 	await seconds(0.5)
-	var d: float = cam.global_position.distance_to(player.head.global_position)
+	var body: Node3D = player.tps_character()
+	var d: float = cam.global_position.distance_to(body.posed.Eye)
 	var w: Dictionary = player.current_weapon()
-	var want: float = lerpf(Cfg.CAM_FOV, w.ads_fov, Cfg.AIM_FOV_SHARE)
-	check(player.is_aiming() and d < 1.4 and absf(cam.fov - want) < 0.5,
-			"AIM: closer over the shoulder (%.2f m), fov %.0f" % [d, cam.fov])
+	var want: float = w.ads_fov
+	check(player.is_aiming() and d < 0.03 and absf(cam.fov - want) < 0.5 and body.is_body_visible() and not player.view_model.visible,
+			"AIM: sight view at the body's eyes (%.3f m), fov %.0f, the body's own gun and arms (no first-person model)" % [d, cam.fov])
+	check(not body._head_gear[0].visible and not body._head_gear[1].visible and body._sight_arms.size() > 0 and body._sight_arms[0].visible
+			and body.skel.get_bone_pose_scale(body.skel.find_bone("Head")).x > 0.5,
+			"sight view: helmet and backpack hidden, high-detail arms on (head collapsed only in the rig's pass)")
 	check(hud.crosshair.visible, "crosshair stays while aiming in third person")
 	await _shot("3_aim")
+	await _test_sight_view_all()
+	player.switch_to(_index_of("AK Rifle"))
+	await seconds(0.6)
 	player._aim_wanted = false
 	await seconds(0.4)
+	check(body._head_gear[0].visible and not body._sight_arms[0].visible, "out of the sight view: helmet back, sight arms off")
 	player.give_weapon(_index_of("Sniper"))
 	player.switch_to(_index_of("Sniper"))
 	await seconds(0.6)
 	player._aim_wanted = true
 	await seconds(0.4)
-	d = cam.global_position.distance_to(player.head.global_position)
-	check(player.is_scoped() and d < 0.1 and not player.tps_character().is_body_visible() and absf(cam.fov - 18.0) < 0.5,
-			"sniper: full first-person scope view (%.2f m from the head, fov %.0f)" % [d, cam.fov])
+	d = cam.global_position.distance_to(body.posed.Eye)
+	check(player.is_scoped() and d < 0.03 and not player.tps_character().is_body_visible() and absf(cam.fov - 18.0) < 0.5,
+			"sniper: scope view from the body's eyes (%.3f m), fov %.0f" % [d, cam.fov])
 	await _shot("4_scope")
 	player._aim_wanted = false
 	await seconds(0.4)
 	check(player.tps_character().is_body_visible() and cam.global_position.distance_to(player.head.global_position) > 1.5,
-			"out of the scope: back over the shoulder")
+			"out of the sight view: back over the shoulder")
+
+
+# Every weapon's sight view: the body's gun sits where the first-person
+# line-up puts it (so the sights are on the centre), hands on it; a picture
+# each, then straight up / down (pitch limits) and the recoil settle.
+func _test_sight_view_all() -> void:
+	var body: Node3D = player.tps_character()
+	var cam: Camera3D = player.camera
+	player.own_all_weapons()
+	var centre: Vector2 = player.get_viewport().get_visible_rect().size * 0.5
+	for i in Weapons.LIST.size():
+		var w: Dictionary = Weapons.LIST[i]
+		player._aim_wanted = false
+		player.switch_to(i)
+		await seconds(0.6)
+		player.head.rotation.x = 0.0
+		player._aim_wanted = true
+		await seconds(0.45)
+		if player.is_scoped():
+			check(cam.global_position.distance_to(body.posed.Eye) < 0.03, "%s: scope from the eyes" % w.name)
+			await _shot("sight_%s" % w.view_model)
+			continue
+		var gun: Node3D = body.rig.gun
+		var pull: float = body.sight_pull(w)
+		var want: Transform3D = cam.global_transform * Transform3D(Basis(), Vector3(0, 0, pull)) * player.sight_transform()
+		var off := gun.global_position.distance_to(want.origin)
+		var turn := rad_to_deg(gun.global_basis.x.normalized().angle_to(want.basis.x.normalized()))
+		# The sight point lands where the first-person gun's does (that one is
+		# lined up by test_weapons); handguns (pulled closer / own view FOV): at the centre.
+		var sp: Vector2 = cam.unproject_position(body.view().global_transform * player.sight_points[i])
+		var ref := centre
+		var tol := 12.0  # handguns: the iron-sight drop at their own grip distance
+		if pull == 0.0 and not w.has("view_fov"):
+			ref = cam.unproject_position(player._views[i].global_transform * player.sight_points[i])
+			tol = 6.0
+		var px := sp.distance_to(ref)
+		var hand: float = body.posed.RightHand.distance_to(body.view().right_target.global_position)
+		var left: float = body.posed.LeftHand.distance_to(body.view().left_target.global_position)
+		check(off < 0.003 and turn < 0.5 and px < tol and cam.global_position.distance_to(body.posed.Eye) < 0.03
+				and hand < 0.12 and left < 0.12,
+				"%s: body's gun on the sight line (%.1f mm, %.2f deg; sight %.1f px off), camera at the eyes, hands on the gun (%.2f / %.2f m)"
+				% [w.name, off * 1000.0, turn, px, hand, left])
+		await _shot("sight_%s" % w.view_model)
+
+	# Straight up / down: clamped (70 / 75 deg), never past.
+	player.switch_to(_index_of("AK Rifle"))
+	await seconds(0.6)
+	player._aim_wanted = false
+	await seconds(0.3)
+	player.look(Vector2(0.0, -20000.0))
+	await seconds(0.3)
+	var up := rad_to_deg(player.head.rotation.x)
+	var cam_up: Vector3 = cam.global_basis.y
+	check(absf(up - Cfg.PITCH_UP) < 0.5 and cam_up.y > 0.2, "TPP looking up stops at %.1f deg, camera upright (up.y %.2f)" % [up, cam_up.y])
+	await _shot("look_up")
+	player.look(Vector2(0.0, 40000.0))
+	await seconds(0.3)
+	var down := rad_to_deg(player.head.rotation.x)
+	check(absf(down + Cfg.PITCH_DOWN) < 0.5 and cam.global_basis.y.y > 0.2, "TPP looking down stops at %.1f deg" % down)
+	await _shot("look_down")
+	player._aim_wanted = true
+	await seconds(0.4)
+	player.look(Vector2(0.0, -20000.0))
+	await seconds(0.1)
+	check(rad_to_deg(player.head.rotation.x) < Cfg.PITCH_UP + 0.5, "sight view: same limit up")
+	await _shot("sight_look_up")
+	player.look(Vector2(0.0, 40000.0))
+	await seconds(0.1)
+	await _shot("sight_look_down")
+
+	# Recoil settle: fires a burst, then the player looks up: no pull down.
+	player.head.rotation.x = 0.0
+	await seconds(0.2)
+	player._climb = 0.0
+	for k in 6:
+		player._fire_cooldown = 0.0
+		player.shoot()
+		await frames(3)
+	check(player._climb > 0.0, "a burst climbs (%.2f deg owed)" % rad_to_deg(player._climb))
+	player.look(Vector2(0.0, -30.0))
+	var held: float = player.head.rotation.x
+	await seconds(1.0)
+	check(player._climb == 0.0 and absf(player.head.rotation.x - held) < 0.001,
+			"looking up after the burst cancels the settle (the view stays put)")
+	player._climb = 0.0
+	for k in 6:
+		player._fire_cooldown = 0.0
+		player.shoot()
+		await frames(3)
+	var top: float = player.head.rotation.x
+	var owed: float = player._climb
+	player.look(Vector2(0.0, 10.0))  # pulls down part of it
+	var pulled: float = top - player.head.rotation.x
+	await seconds(1.5)
+	var settled: float = top - pulled - player.head.rotation.x
+	check(settled > 0.0 and settled < owed - pulled * 0.5 + 0.001,
+			"pulling down pays off the climb: only the rest settles (%.2f of %.2f deg)" % [rad_to_deg(settled), rad_to_deg(owed)])
+	player.head.rotation.x = 0.0
 
 
 func _test_gun_and_hands() -> void:

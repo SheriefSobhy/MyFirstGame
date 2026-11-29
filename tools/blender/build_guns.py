@@ -26,6 +26,9 @@ import bpy
 import mathutils
 import numpy as np
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gun_bake  # noqa: E402  (PBR bake for the flat-coloured guns)
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SRC = os.path.join(ROOT, "art_source", "sketchfab")
 WORK = os.path.join(ROOT, "art_source", "build", "guns")
@@ -44,7 +47,8 @@ LODS = [("high", 1.0, 1024), ("med", 0.5, 512), ("low", 0.25, 256)]
 #     parts       part -> object name prefixes (separate meshes in the source)
 #     bone_parts  part -> bones (skinned sources: each face goes to the part
 #                 of the bone that moves most of its vertices)
-#     flat        no textures: material colours only (metal = dark parts)
+#     flat        the source has material colours only: PBR textures are baked
+#                 for it (gun_bake.py)
 GUNS = {
     "pistol": {
         "zip": "pistol.zip", "turn": 90, "length": 0.20, "grip": (0.17, 0.30), "shift": (0.008, 0.012), "tris": 3000,
@@ -388,23 +392,6 @@ def setup_materials(gid, cfg, lod, size):
         for k in ("Specular IOR Level",):
             if k in bsdf.inputs:
                 bsdf.inputs[k].default_value = 0.5
-        if cfg.get("flat"):
-            col = bsdf.inputs["Base Color"].default_value
-            lum = 0.2126 * col[0] + 0.7152 * col[1] + 0.0722 * col[2]
-            warm = col[0] > col[2] * 1.3  # wood / tan furniture
-            if warm:
-                bsdf.inputs["Metallic"].default_value = 0.0
-                bsdf.inputs["Roughness"].default_value = 0.6
-            elif lum < 0.07:
-                # Dark steel / polymer: lift it a little so it isn't a black hole.
-                f = 0.07 / max(lum, 0.005)
-                bsdf.inputs["Base Color"].default_value = (min(col[0] * f, 1), min(col[1] * f, 1), min(col[2] * f, 1), 1)
-                bsdf.inputs["Metallic"].default_value = 0.55
-                bsdf.inputs["Roughness"].default_value = 0.42
-            else:
-                bsdf.inputs["Metallic"].default_value = 0.4
-                bsdf.inputs["Roughness"].default_value = 0.5
-            continue
         if cfg.get("specgloss") and not linked_image(bsdf.inputs["Metallic"]):
             specgloss_to_mr(mat)
         nt = mat.node_tree
@@ -457,31 +444,55 @@ def decimate(objs, target):
     return before, tri_count(objs)
 
 
+def export(gid, lod, objs, before, after):
+    path = os.path.join(OUT, "%s_%s.glb" % (gid, lod))
+    select_only(objs)
+    bpy.ops.export_scene.gltf(
+        filepath=path,
+        export_format="GLB",
+        use_selection=True,
+        export_animations=False,
+        export_skins=False,
+        export_morph=False,
+        export_image_format="WEBP",
+        export_image_quality=88,
+        export_yup=True,
+        export_apply=True,
+    )
+    mn, mx = bbox(objs)
+    print("GUN %-8s %-4s %5d -> %5d tris, parts %s, %.0f KB, size %.3f x %.3f x %.3f" % (
+        gid, lod, before, after, sorted(o.name for o in objs), os.path.getsize(path) / 1024,
+        mx.x - mn.x, mx.z - mn.z, mx.y - mn.y))
+
+
+# Flat-coloured sources: unwrap and bake once at the High triangle count, then
+# make each detail level from that (decimation keeps the UVs).
+def build_baked(gid):
+    cfg = GUNS[gid]
+    objs = load_gun(gid, cfg)
+    before, _ = decimate(objs, cfg["tris"])
+    gun_bake.bake(gid, objs)
+    base = os.path.join(WORK, gid, "baked.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=base)
+    for lod, share, size in LODS:
+        bpy.ops.wm.open_mainfile(filepath=base)
+        objs = [o for o in bpy.data.objects if o.type == "MESH"]
+        _, after = decimate(objs, cfg["tris"] * share)
+        gun_bake.finish_lod(gid, lod, size)
+        export(gid, lod, objs, before, after)
+
+
 def build(gid):
     cfg = GUNS[gid]
     os.makedirs(OUT, exist_ok=True)
+    if cfg.get("flat"):
+        build_baked(gid)
+        return
     for lod, share, size in LODS:
         objs = load_gun(gid, cfg)
         before, after = decimate(objs, cfg["tris"] * share)
         setup_materials(gid, cfg, lod, size)
-        path = os.path.join(OUT, "%s_%s.glb" % (gid, lod))
-        select_only(objs)
-        bpy.ops.export_scene.gltf(
-            filepath=path,
-            export_format="GLB",
-            use_selection=True,
-            export_animations=False,
-            export_skins=False,
-            export_morph=False,
-            export_image_format="WEBP",
-            export_image_quality=88,
-            export_yup=True,
-            export_apply=True,
-        )
-        mn, mx = bbox(objs)
-        print("GUN %-8s %-4s %5d -> %5d tris, parts %s, %.0f KB, size %.3f x %.3f x %.3f" % (
-            gid, lod, before, after, sorted(o.name for o in objs), os.path.getsize(path) / 1024,
-            mx.x - mn.x, mx.z - mn.z, mx.y - mn.y))
+        export(gid, lod, objs, before, after)
 
 
 def preview(gid, out_dir):

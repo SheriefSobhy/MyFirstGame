@@ -2,18 +2,21 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://ifcjdavtp8gn"
-path.s3tc="res://.godot/imported/concrete_floor_worn_001_rough_1k.jpg-8b19e0f83bd83e7286f3d65aecb663b3.s3tc.ctex"
-path.etc2="res://.godot/imported/concrete_floor_worn_001_rough_1k.jpg-8b19e0f83bd83e7286f3d65aecb663b3.etc2.ctex"
+uid="uid://byj011ylwmuhx"
+path.s3tc="res://.godot/imported/smg_med_smg_med_albedo.webp-316f4a5f70a6edd4a1c688568102bc95.s3tc.ctex"
+path.etc2="res://.godot/imported/smg_med_smg_med_albedo.webp-316f4a5f70a6edd4a1c688568102bc95.etc2.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
+generator_parameters={
+"md5": "1ba3cd30d481b68913a9e0bdaa339876"
+}
 
 [deps]
 
-source_file="res://assets/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg"
-dest_files=["res://.godot/imported/concrete_floor_worn_001_rough_1k.jpg-8b19e0f83bd83e7286f3d65aecb663b3.s3tc.ctex", "res://.godot/imported/concrete_floor_worn_001_rough_1k.jpg-8b19e0f83bd83e7286f3d65aecb663b3.etc2.ctex"]
+source_file="res://assets/models/guns/smg_med_smg_med_albedo.webp"
+dest_files=["res://.godot/imported/smg_med_smg_med_albedo.webp-316f4a5f70a6edd4a1c688568102bc95.s3tc.ctex", "res://.godot/imported/smg_med_smg_med_albedo.webp-316f4a5f70a6edd4a1c688568102bc95.etc2.ctex"]
 
 [params]
 
@@ -23,7 +26,7 @@ compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
-compress/normal_map=0
+compress/normal_map=2
 compress/channel_pack=0
 mipmaps/generate=true
 mipmaps/limit=-1

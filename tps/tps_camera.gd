@@ -43,7 +43,9 @@ func update(player: Node3D, delta: float) -> void:
 	var head: Node3D = player.head
 	var body: Node3D = player.tps_character()
 	if player.is_scoped():
-		cam.position = Vector3.ZERO
+		# The scope view looks from the body's eyes too (body hidden under
+		# the overlay; the eye position keeps updating while hidden).
+		cam.global_position = _eye(player, body)
 		if body:
 			body.set_body_visible(false)
 		_pivot = head.global_position
@@ -87,8 +89,19 @@ func update(player: Node3D, delta: float) -> void:
 	else:
 		_frac = move_toward(_frac, safe, Cfg.CAM_RETURN * delta)
 	var pos := _pivot + (want - _pivot) * _frac
+	# Sight view: the camera glides to the body's eyes (its head and gear
+	# hide on the way, tps_character.gd; the arms and gun stay).
+	var sight: float = player.sight_blend()
+	pos = pos.lerp(_eye(player, body), sight)
 	var shake := cam.rotation  # set by player.gd's feel effects
 	cam.global_position = pos
 	cam.rotation = shake
 	if body:
-		body.set_body_visible(pos.distance_to(real) > Cfg.CAM_MIN_DISTANCE)
+		body.set_body_visible(sight > 0.001 or pos.distance_to(real) > Cfg.CAM_MIN_DISTANCE)
+
+
+## The body's eyes (from its posed Head bone), or the Head node without a body.
+static func _eye(player: Node3D, body: Node3D) -> Vector3:
+	if body and body.posed.has("Eye"):
+		return body.posed.Eye
+	return player.head.global_position

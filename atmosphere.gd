@@ -5,6 +5,7 @@ extends Node3D
 ## maps (not the Training Arena); main.gd calls apply_quality() with the
 ## effective graphics level:
 ##   Low     baked light + colour grade only (the grade is always on)
+##   (Medium up also: extra floor grime)
 ##   Medium  + fog (main.gd), dust, flickering lamps
 ##   High    + reflection probes, light shafts, glow (main.gd), emergency lights
 ## Everything is cheap on purpose (phones): a few hundred additive pixels of
@@ -12,6 +13,13 @@ extends Node3D
 
 const Config := preload("res://atmosphere_config.gd")
 const SHAFT_SHADER := preload("res://effects/light_shaft.gdshader")
+## Floor grime (flat alpha quads, materials/grime_decal.gdshader): per kind
+## its material, size range (m) and strength range.
+const GRIME := {
+	"stains": [preload("res://materials/decal_stain.tres"), 1.4, 3.4, 0.55, 0.95],
+	"cracks": [preload("res://materials/decal_cracks.tres"), 1.6, 3.2, 0.85, 1.0],
+	"oil": [preload("res://materials/decal_oil.tres"), 0.5, 1.4, 0.25, 0.55],
+}
 ## Everything except the weapon layer (the first-person gun), like the sun.
 const WORLD_MASK := 1048573
 
@@ -26,6 +34,8 @@ var _shafts: Array[MeshInstance3D] = []
 var _probes: Array[ReflectionProbe] = []
 var _flickers: Array[Dictionary] = []
 var _beacons: Array[Dictionary] = []
+var _grime: Array[MeshInstance3D] = []
+var _grime_wanted := false
 
 
 ## Adds an Atmosphere to `main` when its map has one; null for other maps.
@@ -57,6 +67,7 @@ func _ready() -> void:
 		_make_lamp(l)
 	for b: Dictionary in _cfg.get("beacons", []):
 		_make_beacon(b)
+	_grime_wanted = _cfg.has("grime")
 	apply_quality(Settings.effective_quality())
 
 
@@ -185,6 +196,73 @@ func _make_shaft(s: Dictionary) -> void:
 	_shafts.append(mi)
 
 
+# --- Floor grime ------------------------------------------------------------------
+
+# Built on the first physics frame (it needs the colliders). A quad only goes
+# where all of it lies on the floor: five rays down (centre and corners) must
+# meet flat ground at the same height. Same places every match.
+func _physics_process(_delta: float) -> void:
+	if not _grime_wanted:
+		set_physics_process(false)
+		return
+	_grime_wanted = false
+	var g: Dictionary = _cfg.grime
+	var rng := RandomNumberGenerator.new()
+	rng.seed = map_id.hash()
+	var space := get_world_3d().direct_space_state
+	var area: Rect2 = g.area
+	var layer := 0
+	for kind: String in GRIME:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var placed := 0
+		for attempt in int(g.get(kind, 0)) * 6:
+			if placed >= int(g.get(kind, 0)):
+				break
+			var size := rng.randf_range(GRIME[kind][1], GRIME[kind][2])
+			var centre := Vector3(rng.randf_range(area.position.x, area.end.x), 0.0,
+					rng.randf_range(area.position.y, area.end.y))
+			var turn := Basis(Vector3.UP, rng.randf() * TAU)
+			var corners: Array[Vector3] = []
+			for c: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+				corners.append(turn * Vector3(c.x, 0.0, c.y) * size * 0.5)
+			var floor_y := _floor_at(space, centre)
+			if floor_y == INF or corners.any(func(c: Vector3) -> bool:
+					return absf(_floor_at(space, centre + c * 0.8) - floor_y) > 0.02):
+				continue
+			# Stacked a little apart so overlapping quads don't fight.
+			centre.y = floor_y + 0.026 + layer * 0.0012
+			layer = (layer + 1) % 5
+			var strength := rng.randf_range(GRIME[kind][3], GRIME[kind][4])
+			for i: int in [0, 1, 2, 0, 2, 3]:
+				st.set_color(Color(1, 1, 1, strength))
+				st.set_normal(Vector3.UP)
+				st.set_uv(Vector2(0 if i == 0 or i == 3 else 1, 0 if i < 2 else 1))
+				st.add_vertex(centre + corners[i])
+			placed += 1
+		if placed == 0:
+			continue
+		var mesh := st.commit()
+		mesh.surface_set_material(0, GRIME[kind][0])
+		var mi := MeshInstance3D.new()
+		mi.name = "Grime" + kind.capitalize()
+		mi.mesh = mesh
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		mi.visible = _quality >= 1
+		add_child(mi)
+		_grime.append(mi)
+
+
+# The floor height under (x, z), INF where something else is there.
+func _floor_at(space: PhysicsDirectSpaceState3D, at: Vector3) -> float:
+	var q := PhysicsRayQueryParameters3D.create(Vector3(at.x, 1.6, at.z), Vector3(at.x, -0.5, at.z), 1)
+	var hit := space.intersect_ray(q)
+	if hit.is_empty() or hit.normal.y < 0.99 or absf(hit.position.y) > 0.12:
+		return INF
+	return hit.position.y
+
+
 # --- Reflection probes -------------------------------------------------------------
 
 func _make_probe(p: Dictionary) -> void:
@@ -274,6 +352,8 @@ func _make_beacon(b: Dictionary) -> void:
 ## Low / Medium / High (Settings.Quality values 0 / 1 / 2).
 func apply_quality(q: int) -> void:
 	_quality = q
+	for g in _grime:
+		g.visible = q >= 1
 	if _dust:
 		_dust.visible = q >= 1
 		_dust.emitting = q >= 1

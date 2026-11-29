@@ -260,7 +260,7 @@ func _test_tutorial() -> void:
 	ok = await _step_is(tut, "switch")
 	player.toggle_aim()
 	check(ok, "aiming: next tip (switch weapon)")
-	player.switch_to(1)
+	player.switch_to(0)  # the pistol (owned from the start; slot 1 is bought)
 	check(await _step_is(tut, "grenade"), "switching: next tip (grenade)")
 	player.start_grenade()
 	await frames(3)

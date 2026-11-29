@@ -9,6 +9,31 @@ const RATE := 22050
 static var _cache := {}
 
 
+## The room's tail under every gunshot (a second layer, see player.gd):
+## "open" = a long outdoor decay with two slap echoes (yard, town),
+## "indoor" = a short reverb (warehouse).
+static func gun_tail(kind: String) -> AudioStreamWAV:
+	if kind == "indoor":
+		return _build("tail_indoor", func(t: float) -> float:
+			return _hiss(t) * exp(-t * 14.0) * 0.5, 0.35)
+	return _build("tail_open", func(t: float) -> float:
+		var echo := _hiss(t - 0.19) * exp(-(t - 0.19) * 7.0) * 0.45 if t > 0.19 else 0.0
+		echo += _hiss(t - 0.42) * exp(-(t - 0.42) * 7.0) * 0.25 if t > 0.42 else 0.0
+		return _hiss(t) * exp(-t * 4.0) * 0.6 + echo, 1.1)
+
+
+## A passing bullet: a short airy rush that swells and fades.
+static func bullet_whizz() -> AudioStreamWAV:
+	return _build("whizz", func(t: float) -> float:
+		var swell := sin(PI * clampf(t / 0.26, 0.0, 1.0))
+		return _hiss(t) * swell * 0.55 * (1.0 + 0.4 * sin(TAU * (900.0 + 2600.0 * t) * t)), 0.3)
+
+
+## Deterministic white noise (the same every build).
+static func _hiss(t: float) -> float:
+	return fposmod(sin(t * 91234.5 + 1.7) * 43758.5453, 1.0) * 2.0 - 1.0
+
+
 ## Short dry click for every hit.
 static func hit_tick() -> AudioStreamWAV:
 	return _build("tick", func(t: float) -> float:

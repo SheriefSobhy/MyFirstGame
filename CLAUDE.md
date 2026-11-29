@@ -20,6 +20,7 @@ A first-person wave-survival shooter in Godot 4.7 (GDScript). Ships to the web
 | Player, weapons, upgrades, skins on the view models | `player.gd`, `weapon_stats.gd`, `weapon_view.gd`, `weapon_model.gd`, `fp_arms.gd`, `effects/casings.gd` (see "First-person weapons") |
 | Enemies | `enemy.gd`, `enemy_types.gd`, models in `assets/models/enemies/` (see "Enemy models") |
 | HUD, pause, Game Over, level-up popup, toasts | `hud.gd` / `hud.tscn`, `combat_feedback.gd`, `touch_controls.gd` |
+| Weapon slot panel (bottom centre) + gun icons | `ui/weapon_panel.gd`; icons `ui/weapon_icons/` from `tools/make_weapon_icons.gd` (re-run after changing a gun model) |
 | First-match tutorial | `tutorial.gd` (added to the HUD by `main.gd`) |
 | Revive ("Watch ad to revive", placeholder ad) | `ui/revive_screen.gd`, `main.gd` `_on_player_died` |
 | Customize Controls (touch layout editor) | `ui/controls_editor.gd` (opened from Settings) |
@@ -119,6 +120,12 @@ Play → choose a mode (`maps.gd` `MODES`) → choose a map. Both modes on all
 - Phone demo: `adb shell "run-as <package> sh -c 'echo town > files/soldiers_demo'"`
   (`soldiers_demo.gd` autopilot, 75 s, FPS report in `files/soldiers_demo.txt`).
 - `test_soldiers` runs all 3 maps (`-- --map town` for one).
+
+- **Dropped weapons** (Combat waves and missions): soldiers carry an AK, SMG
+  or Assault Rifle (`soldiers_config.gd` DROP_*, unlocked ones only) and drop
+  it on death (`soldiers/weapon_drop.gd`). Walking over: ammo if owned, else it
+  replaces the gun in hand, which is left there; handguns are never given up.
+  Test: `test_drops`.
 
 ## Combat missions (`missions/`)
 
@@ -237,7 +244,7 @@ Each test is a SceneTree script that prints PASS/FAIL and exits 1 on failure:
 
 Tests: `test_progression`, `test_economy`, `test_game_loop`, `test_maps`,
 `test_weapons`, `test_combat_feel`, `test_enemies`, `test_mobile`,
-`test_training`, `test_touch`, `test_soldiers`, `test_missions`, `test_tps`, `test_navigation` (run that one with `--fixed-fps 60`). Most accept `-- --shots <folder>`
+`test_training`, `test_touch`, `test_soldiers`, `test_missions`, `test_drops`, `test_tps`, `test_navigation` (run that one with `--fixed-fps 60`). Most accept `-- --shots <folder>`
 (without `--headless`) to save screenshots for a visual check.
 
 - Under a tool script, `Progress` starts empty and saves to
@@ -331,6 +338,11 @@ everything: `build_guns.py` -> `assets/models/guns/<id>_high/med/low.glb`
 textures). Colour maps 1024/512/256 px, normal + metal/rough maps half that
 (Low: colour only).
 
+- The Assault Rifle, AK and SMG sources have no textures: `gun_bake.py`
+  (called by build_guns.py) gives each face a surface (steel, aluminium,
+  polymer, rubber, wood, brass), unwraps and bakes colour / metal-rough /
+  normal from ambientCG sets in `art_source/ambientcg/<id>/` (1K JPG).
+  Their material is named "gun": `weapon_skins.gd` lifts skin tints on it.
 - `Camera3D/ViewModel` is scaled 0.5 (`player.gd` VIEW_SCALE) about the eye:
   life-size picture, half the wall clipping. View-space numbers
   (`hip`, `ads_distance`, sway, recoil) are in its unscaled metres.
@@ -392,7 +404,17 @@ switches live (pause menu Settings). Every number: `tps/tps_config.gd`.
 - `tps_camera.gd`: PUBG-style, 1.6 m behind, 0.35 m above Head, 0.45 m to the
   shoulder side, FOV 70 (keeps yaw / pitch / shake): close (feet below the screen),
   left of the crosshair. Lagged pivot, sphere cast (enemies excluded),
-  shoulder swap (V / touch SWAP), AIM closer; sniper scope is first person.
+  shoulder swap (V / touch SWAP); sniper scope from the body's eyes.
+- Sight view (AIM, PUBG way): the camera glides (ADS_TIME 0.15 s) to the
+  body's eyes (`posed.Eye`, Head bone + `EYE_OFFSET`); the rig puts the body's
+  gun at `camera * player.sight_transform()` (the first-person line-up, sway,
+  recoil at real size; handguns at `SIGHT_GRIP`), arms IK onto it (forearm
+  twist, collarbone reach). Head collapsed (bone scale in the rig), helmet +
+  backpack hidden, the body's arm faces swapped for the first-person arms
+  (`arms_<lod>`, own 2K textures) skinned onto the same skeleton. Pitch is
+  clamped to `PITCH_UP` / `PITCH_DOWN` in TPP and every sight view.
+- Recoil settle (`player._update_climb`) waits while the player looks; looking
+  up cancels it, pulling down pays it off.
 - Shots: `player.shot_origin()` (crosshair ray point nearest the head), then
   `_fire_ray` checks muzzle -> hit point and hits whatever blocks the gun.
   Muzzle flash is reparented onto the body's gun; tracers, casings from it.
@@ -447,6 +469,8 @@ FBX 6.1 that Blender can't; bones lose the `mixamorig_` prefix) ->
   the probes. Lightmaps: yard 2.9 MB, town 1.0, warehouse 0.75 (EXR, stored
   uncompressed by `rebake.bat`). After level changes: `build_maps.gd -- --only
   town` (or warehouse), then `rebake.bat town` (or warehouse / yard).
+- **Floor grime** (atmosphere.gd, `grime` in the config, Medium up): stains,
+  cracks and oil placed at runtime on flat floor (seeded per map), one mesh each.
 - **Mood** (`atmosphere_config.gd` -> `atmosphere.gd`, applied at runtime so a
   map rebuild never loses it): per-map tonemap + adjustments + 1D colour curve
   + glow, fog, CPU dust around the camera, additive light shaft cylinders
