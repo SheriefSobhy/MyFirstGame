@@ -57,6 +57,14 @@ const Cfg := preload("res://soldiers/soldiers_config.gd")
 const RIFLE_SHOT := preload("res://assets/sounds/guns/ak_shot.wav")
 const Mission := preload("res://missions/missions_config.gd")
 const Synth := preload("res://effects/synth_sounds.gd")
+const MCfg := preload("res://anim/motion_config.gd")
+const ProLoco := preload("res://anim/pro_locomotion.gd")
+const SoldierMotion := preload("res://anim/soldier_motion.gd")
+const Ragdoll := preload("res://anim/ragdoll.gd")
+const FootIK := preload("res://anim/foot_ik.gd")
+const LOCO_GAITS := ["walk", "run", "sprint"]
+const DEATHS := ["death_front", "death_back", "death_right", "death_left", "death_head_front",
+		"death_head_back", "death_crouch_head"]
 
 enum Tac { FIND, MOVE, HIDE, PEEK, RETURN, OPEN }
 enum Aware { UNAWARE, SUSPICIOUS, COMBAT, SEARCH }
@@ -173,6 +181,19 @@ var _hit_left := 0.0
 static var _tracer_material: StandardMaterial3D
 static var _flash_material: StandardMaterial3D
 static var _shared_tree: AnimationNodeBlendTree
+static var _shared_tree_new: AnimationNodeBlendTree
+static var _pro_lib: AnimationLibrary
+## Settings > Animations: New when this soldier spawned (see _tree_root_new).
+var new_anims := false
+var _loco: RefCounted            # anim/pro_locomotion.gd
+var _vel_s := Vector2.ZERO       # smoothed local velocity
+var _accel_s := Vector2.ZERO     # smoothed local acceleration (lean)
+var _move_angle := 0.0
+var _turn_blend := 0.0           # -1 = turn left steps .. 1 = right
+var _motion: SkeletonModifier3D  # anim/soldier_motion.gd (lean; foot IK)
+## New: the death clip it played (tests), its ragdoll (High quality) or null.
+var death_clip := ""
+var ragdoll: Node = null
 static var _clip_speeds := {}    # walk / back / left / right / run: m/s at model scale 1
 
 
@@ -1158,6 +1179,97 @@ static func _clip(anim_name: String) -> AnimationNodeAnimation:
 	return a
 
 
+## Settings > Animations: New. The same layout as _tree_root with the Pro
+## Rifle Pack ("pro/..." clips):
+##   loco      Blend2 "move": still (idle .. aiming idle by stance) |
+##             loco_speed (8 directions x walk / run / sprint, matched to
+##             the ground speed: anim/pro_locomotion.gd)
+##   crouch    crouch idle .. crouching aiming idle (stance)
+##   aim       aiming idle; jab, fire and hit: the classic clips
+##   death     death_pick: the clip for the killing hit's direction
+static func _tree_root_new() -> AnimationNodeBlendTree:
+	if _shared_tree_new:
+		return _shared_tree_new
+	var bt := AnimationNodeBlendTree.new()
+	# Standing: turning on the spot steps the feet (the turn clips in place,
+	# looped, at the speed of the turn), else idle .. aiming idle.
+	var still := AnimationNodeBlendSpace1D.new()
+	still.min_space = -1.0
+	still.max_space = 1.0
+	still.add_blend_point(_turn_steps("turn_l"), -1.0, -1, &"tl")
+	still.add_blend_point(ProLoco.pair("idle", "idle_aim"), 0.0, -1, &"still")
+	still.add_blend_point(_turn_steps("turn_r"), 1.0, -1, &"tr")
+	bt.add_node(&"still_turn", still)
+	ProLoco.add_moving(bt, "loco", LOCO_GAITS)
+	var move := AnimationNodeBlend2.new()
+	move.set_use_sync(true)
+	bt.add_node(&"move", move)
+	bt.connect_node(&"move", 0, &"still_turn")
+	bt.connect_node(&"move", 1, &"loco_speed")
+	bt.add_node(&"crouch", ProLoco.pair("crouch_idle", "crouch_aim"))
+	bt.add_node(&"aim", ProLoco.clip("idle_aim"))
+	bt.add_node(&"jab_clip", _clip("shoot"))
+	bt.add_node(&"jab_speed", AnimationNodeTimeScale.new())
+	bt.add_node(&"jab_seek", AnimationNodeTimeSeek.new())
+	bt.connect_node(&"jab_speed", 0, &"jab_clip")
+	bt.connect_node(&"jab_seek", 0, &"jab_speed")
+	var deaths := AnimationNodeTransition.new()
+	deaths.xfade_time = 0.0
+	for i in DEATHS.size():
+		deaths.add_input(DEATHS[i])
+		bt.add_node(StringName("d_" + DEATHS[i]), ProLoco.clip(DEATHS[i]))
+	bt.add_node(&"death_pick", deaths)
+	for i in DEATHS.size():
+		bt.connect_node(&"death_pick", i, StringName("d_" + DEATHS[i]))
+	bt.add_node(&"death_speed", AnimationNodeTimeScale.new())
+	bt.connect_node(&"death_speed", 0, &"death_pick")
+	var action := AnimationNodeTransition.new()
+	action.xfade_time = 0.2
+	for n: String in ["loco", "crouch", "aim", "jab", "death"]:
+		action.add_input(n)
+	bt.add_node(&"action", action)
+	bt.connect_node(&"action", 0, &"move")
+	bt.connect_node(&"action", 1, &"crouch")
+	bt.connect_node(&"action", 2, &"aim")
+	bt.connect_node(&"action", 3, &"jab_seek")
+	bt.connect_node(&"action", 4, &"death_speed")
+	var fire := AnimationNodeOneShot.new()
+	fire.fadein_time = 0.02
+	fire.fadeout_time = 0.08
+	bt.add_node(&"fire", fire)
+	bt.add_node(&"fire_clip", _clip("shoot"))
+	bt.connect_node(&"fire", 0, &"action")
+	bt.connect_node(&"fire", 1, &"fire_clip")
+	var hit := AnimationNodeOneShot.new()
+	hit.fadein_time = 0.08
+	hit.fadeout_time = 0.3
+	bt.add_node(&"hit", hit)
+	bt.add_node(&"hit_clip", _clip("hit"))
+	bt.add_node(&"hit_speed", AnimationNodeTimeScale.new())
+	bt.connect_node(&"hit_speed", 0, &"hit_clip")
+	bt.connect_node(&"hit", 0, &"fire")
+	bt.connect_node(&"hit", 1, &"hit_speed")
+	bt.connect_node(&"output", 0, &"hit")
+	_shared_tree_new = bt
+	return bt
+
+
+# A turn clip looped (its hips' turn was taken out at import: it steps in
+# place), with its own speed ("speed" TimeScale).
+static func _turn_steps(anim_name: String) -> AnimationNodeBlendTree:
+	var bt := AnimationNodeBlendTree.new()
+	var c := ProLoco.clip(anim_name)
+	c.use_custom_timeline = true
+	c.timeline_length = 1.0
+	c.stretch_time_scale = true
+	c.loop_mode = Animation.LOOP_LINEAR
+	bt.add_node(&"clip", c)
+	bt.add_node(&"speed", AnimationNodeTimeScale.new())
+	bt.connect_node(&"speed", 0, &"clip")
+	bt.connect_node(&"output", 0, &"speed")
+	return bt
+
+
 # The AnimationPlayer from enemy.gd keeps the clips but stops driving the
 # skeleton; the tree does.
 func _setup_tree() -> void:
@@ -1176,13 +1288,27 @@ func _setup_tree() -> void:
 	$Model.add_child(_tree)
 	_tree.root_node = _tree.get_path_to(_skel.get_parent())
 	_tree.add_animation_library(&"", lib)
-	_tree.tree_root = _tree_root()
+	new_anims = Settings.new_animations()
+	if new_anims:
+		if _pro_lib == null:
+			_pro_lib = load(MCfg.LIBRARY)
+		_tree.add_animation_library(&"pro", _pro_lib)
+		_loco = ProLoco.new(_pro_lib, LOCO_GAITS, stats.model_scale)
+		_tree.tree_root = _tree_root_new()
+		_motion = SoldierMotion.new()
+		_motion.name = "SoldierMotion"
+		if Settings.effective_quality() > Settings.Quality.LOW:
+			_motion.foot_ik = FootIK.new()
+			_motion.foot_exclude.assign([get_rid()])
+		_skel.add_child(_motion)
+	else:
+		_tree.tree_root = _tree_root()
 	_tree.set(P_LOCO_SPEED, 1.0)
 	_tree.set(P_JAB_SPEED, stats.anim_speed.attack)
 	_tree.set(P_DEATH_SPEED, stats.anim_speed.death)
 	_tree.set(P_HIT_SPEED, Cfg.HIT_REACT_SPEED)
 	_stance = 1.0 if awareness == Aware.COMBAT else 0.0
-	_tree.set(P_STANCE, _stance)
+	_set_stance()
 	_tree.active = true
 
 
@@ -1221,13 +1347,16 @@ func _update_anim(delta: float) -> void:
 			_tree.set(P_HIT, AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
 	var aiming := awareness == Aware.COMBAT or awareness == Aware.SEARCH
 	_stance = move_toward(_stance, 1.0 if aiming else 0.0, Cfg.STANCE_SMOOTH * delta)
-	_tree.set(P_STANCE, _stance)
+	_set_stance()
 	var yaw_rate := wrapf(rotation.y - _prev_yaw, -PI, PI) / maxf(delta, 0.0001)
 	_prev_yaw = rotation.y
 	_yaw_rate = lerpf(_yaw_rate, yaw_rate, clampf(10.0 * delta, 0.0, 1.0))
 	var ms: float = stats.model_scale
 	var v := Vector3(velocity.x, 0.0, velocity.z) if state == State.CHASE else Vector3.ZERO
 	var local := Vector2(v.dot(global_basis.x), v.dot(-global_basis.z))
+	if new_anims:
+		_update_loco_new(delta, local)
+		return
 	var speed := local.length()
 	var target := Vector2.ZERO
 	var scale := 1.0
@@ -1252,6 +1381,63 @@ func _update_anim(delta: float) -> void:
 	_tree.set(P_LOCO_SPEED, _anim_scale)
 
 
+func _set_stance() -> void:
+	if new_anims:
+		_tree.set(&"parameters/still_turn/still/blend_position", _stance)
+		_tree.set(&"parameters/crouch/blend_position", _stance)
+	else:
+		_tree.set(P_STANCE, _stance)
+
+
+# New: the 8-direction blend from the smoothed velocity in the soldier's
+# frame (x = right, y = forward), at the cycle rate of its ground speed.
+func _update_loco_new(delta: float, local: Vector2) -> void:
+	var k := clampf(MCfg.BLEND_SMOOTH * delta, 0.0, 1.0)
+	var prev := _vel_s
+	_vel_s = _vel_s.lerp(local, k)
+	if delta > 0.0:
+		_accel_s = _accel_s.lerp((_vel_s - prev) / delta, clampf(MCfg.LEAN_SMOOTH * delta, 0.0, 1.0))
+	if _motion:
+		_motion.forward = -global_basis.z
+		_motion.lean = (_accel_s * MCfg.LEAN_PER_ACCEL).limit_length(MCfg.LEAN_MAX) \
+				if state == State.CHASE and not wants_crouch() else Vector2.ZERO
+		if _motion.foot_ik:
+			var cam := get_viewport().get_camera_3d()
+			_motion.foot_ground = global_position.y
+			_motion.foot_delta = delta
+			_motion.foot_on = state != State.DEAD and is_on_floor() and (cam == null
+					or cam.global_position.distance_squared_to(global_position) < MCfg.FOOT_RANGE * MCfg.FOOT_RANGE)
+	# Turning on the spot (the yaw is code-driven, rate-limited): the turn
+	# clips' steps, at the clip speed of the turn.
+	var turn := 0.0
+	var turn_rate := 1.0
+	if local.length() < 0.15 and state == State.CHASE and not wants_crouch() \
+			and absf(_yaw_rate) > MCfg.TURN_SOLDIER_MIN:
+		turn = -signf(_yaw_rate) * smoothstep(MCfg.TURN_SOLDIER_MIN, MCfg.TURN_SOLDIER_MIN * 2.0, absf(_yaw_rate))
+		# The clip turns 90 deg per second (its loop stretched to 1 s).
+		turn_rate = clampf(absf(_yaw_rate) / (PI * 0.5), MCfg.TURN_SOLDIER_RATE.x, MCfg.TURN_SOLDIER_RATE.y)
+	_turn_blend = lerpf(_turn_blend, turn, k)
+	_tree.set(&"parameters/still_turn/blend_position", _turn_blend)
+	_tree.set(&"parameters/still_turn/tl/speed/scale", turn_rate)
+	_tree.set(&"parameters/still_turn/tr/speed/scale", turn_rate)
+	var speed := _vel_s.length()
+	if speed > MCfg.DIR_HOLD_SPEED:
+		_move_angle = ProLoco.angle_of(_vel_s)
+	var mv: float = _loco.apply(_tree, "loco", speed, _move_angle)
+	_tree.set(&"parameters/move/blend_amount", mv)
+	var d: Vector3 = _loco.drive(speed, _move_angle)
+	# anim_blend() (tests): direction x gait level, like the classic blend.
+	var dir := _vel_s / speed if speed > 0.01 else Vector2.ZERO
+	_blend = dir * d.x * mv
+	_anim_scale = d.z
+
+
+## New: the cycle rate the locomotion plays at for this ground speed and
+## direction (tests compare it with anim_blend().z).
+func loco_rate(speed: float, local: Vector2) -> float:
+	return _loco.drive(speed, ProLoco.angle_of(local)).z if _loco else 0.0
+
+
 # enemy.gd's clip per state, through the tree (only what the action blend
 # in _update_anim doesn't cover).
 func _play_state_anim(new_state: State) -> void:
@@ -1266,10 +1452,37 @@ func _play_state_anim(new_state: State) -> void:
 			_tree.set(P_JAB_SEEK, maxf(strike - stats.attack_hit_time * rate, 0.0))
 		State.DEAD:
 			var quick := 1.25 if _last_headshot or _last_hit_force > 2.5 else 1.0
-			_tree.set(P_DEATH_SPEED, stats.anim_speed.death * quick)
+			_tree.set(P_DEATH_SPEED, (MCfg.DEATH_SPEED if new_anims else stats.anim_speed.death) * quick)
 			_tree.set(P_HIT, AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
 			_hit_left = 0.0
+			if new_anims:
+				_start_death_new()
 	_update_anim(0.0)
+
+
+## New: the death clip for where the killing hit came from (front, back,
+## right, left; headshots front / back; crouched + headshot), then on High
+## quality a ragdoll (anim/ragdoll.gd) a moment into it.
+func _start_death_new() -> void:
+	var from := -_last_hit_dir  # the hit pushed along _last_hit_dir: it came from the other way
+	if from.length_squared() < 1e-6 and _player:
+		from = _player.global_position - global_position
+	death_clip = ProLoco.death_clip(from, -global_basis.z, _last_headshot, _crouch_amount > 0.5)
+	_tree.set(&"parameters/death_pick/transition_request", death_clip)
+	if _motion:
+		_motion.lean = Vector2.ZERO
+	if not Ragdoll.allowed():
+		return
+	var push := _last_hit_dir * MCfg.RAGDOLL_PUSH
+	get_tree().create_timer(MCfg.RAGDOLL_DELAY, false).timeout.connect(func() -> void:
+		if is_instance_valid(self) and is_inside_tree() and state == State.DEAD:
+			ragdoll = Ragdoll.start(self, _skel, push, CORPSE_TIME - 1.0 - MCfg.RAGDOLL_DELAY)
+			if ragdoll and _tree:
+				_tree.active = false)
+
+
+func _spins_on_death() -> bool:
+	return not new_anims
 
 
 # --- Bursts --------------------------------------------------------------------

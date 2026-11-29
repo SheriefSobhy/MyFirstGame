@@ -501,6 +501,15 @@ func _check_feet(e: Node) -> void:
 	var v := Vector2(e.velocity.x, e.velocity.z).length()
 	if e.state != e.State.CHASE or v < 0.5 or absf(bl.x) > 0.1:
 		return
+	if e.new_anims:
+		# Animations New: the step cycle's rate for this ground speed (the
+		# blend smooths the velocity, so it may lag a little).
+		var want_new: float = e.loco_rate(v, Vector2(0.0, 1.0))
+		if bl.y > 0.5 and absf(bl.z - want_new) < 0.15 * want_new:
+			_feet.x += 1
+		elif bl.y > 0.5:
+			_feet.y += 1
+		return
 	var clip := "walk" if absf(bl.y - 1.0) < 0.05 else ("run" if absf(bl.y - 2.0) < 0.05 else "")
 	if clip == "":
 		return

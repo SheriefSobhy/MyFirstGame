@@ -71,6 +71,7 @@ const Grenade := preload("res://effects/grenade.gd")
 const TpsCharacter := preload("res://tps/tps_character.gd")
 const TpsCamera := preload("res://tps/tps_camera.gd")
 const TpsCfg := preload("res://tps/tps_config.gd")
+const MCfg := preload("res://anim/motion_config.gd")
 const Sounds := preload("res://effects/synth_sounds.gd")
 const AttCfg := preload("res://attachments_config.gd")
 const LensView := preload("res://effects/lens_view.gd")
@@ -236,6 +237,8 @@ var _spread := 0.0           # extra spread from sustained fire (degrees)
 var _weapon_tween: Tween     # reload / switch / pump animation
 var _sound_tween: Tween      # reload sounds
 var _fov_tween: Tween
+var _fov_push := 0.0         # Animations New: degrees the sprint widens the view
+var _fov_applied := 0.0      # ... of it currently in camera.fov
 
 # Grenade throwing.
 var _grenade_held := false   # G / GRENADE held: the arc preview is shown
@@ -335,10 +338,26 @@ func _on_settings_changed() -> void:
 				for slot: String in _attach[i].keys():
 					if not Progress.owns_attachment(_attach[i][slot]):
 						set_attachment(i, slot, "")
+	if _tps != null and _tps.new_anims != Settings.new_animations():
+		_rebuild_third_person_body()
 	if (Settings.camera_mode == "tpp") != third_person:
 		set_third_person(Settings.camera_mode == "tpp")
 	if third_person:
 		_snap_fov()  # Camera Tuning, live (also while paused)
+
+
+# Settings > Animations changed: the third-person body is made again with
+# the other animation set (the muzzle flash comes back to the first-person
+# gun first: it rides on the body's gun in third person).
+func _rebuild_third_person_body() -> void:
+	if muzzle_flash.get_parent() != muzzle:
+		muzzle_flash.reparent(muzzle, false)
+		muzzle_flash.position = Vector3.ZERO
+	var old := _tps
+	_tps = null
+	remove_child(old)
+	old.queue_free()
+	set_third_person(third_person)
 
 
 ## Field of view without aiming: first person BASE_FOV, third person's own.
@@ -359,7 +378,7 @@ func _target_fov(aiming: bool) -> float:
 func _snap_fov() -> void:
 	if _fov_tween:
 		_fov_tween.kill()
-	camera.fov = _target_fov(_aiming)
+	camera.fov = _target_fov(_aiming) + _fov_applied
 
 
 ## Camera Tuning: moves the third-person camera while the game is paused.
@@ -656,7 +675,8 @@ func _recoil_scale() -> float:
 ## Scaled by the look sensitivity from the settings screen. With aim assist
 ## on, finger looking slows down while the crosshair is on an enemy.
 func look(relative: Vector2, from_touch := false) -> void:
-	relative *= camera.fov / _base_fov() * Settings.look_sensitivity
+	# (the sprint's wider view doesn't change the look speed)
+	relative *= (camera.fov - _fov_applied) / _base_fov() * Settings.look_sensitivity
 	if from_touch and _assist_over != null and aim_assist_active():
 		relative *= ASSIST_SLOW
 	rotate_y(-relative.x * MOUSE_SENSITIVITY)
@@ -1887,6 +1907,24 @@ func _update_throw_preview() -> void:
 		var x := up.cross(n).normalized()
 		_preview_marker.global_transform = Transform3D(Basis(x, n, x.cross(n)), hit.position + n * 0.03)
 
+# Settings > Animations: New. Sprinting widens the view a little (first and
+# third person), added on top of the field of view the aim / settings give
+# (while an aim zoom runs, that owns the field of view).
+func _update_sprint_fov(sprint: float, delta: float) -> void:
+	var want := MCfg.SPRINT_FOV * sprint if Settings.new_animations() and not _aiming and not is_dead else 0.0
+	_fov_push = move_toward(_fov_push, want, MCfg.SPRINT_FOV * MCfg.SPRINT_FOV_RATE * delta)
+	if _fov_tween and _fov_tween.is_running():
+		_fov_applied = 0.0
+		return
+	camera.fov += _fov_push - _fov_applied
+	_fov_applied = _fov_push
+
+
+## Degrees the sprint currently adds to the field of view (tests).
+func sprint_fov() -> float:
+	return _fov_applied
+
+
 # Head bob, footsteps, weapon sway, recoil and camera shake.
 func _update_feel(delta: float) -> void:
 	head.position.y = move_toward(head.position.y, CROUCH_HEAD if _crouching else HEAD_HEIGHT, delta * 3.0)
@@ -1915,6 +1953,7 @@ func _update_feel(delta: float) -> void:
 			and not _aiming and _reload_timer <= 0.0 and not _switching and _fire_cooldown < -0.25
 	_sprint = move_toward(_sprint, 1.0 if sprinting else 0.0, delta * SPRINT_BLEND)
 	var sprint := smoothstep(0.0, 1.0, _sprint)
+	_update_sprint_fov(sprint, delta)
 	var w := current_weapon()
 	var sway_k := att_mult(weapon_index, "sway")   # a Tactical Stock steadies the sights
 	var steady := lerpf(1.0, ADS_SWAY * sway_k, _ads)

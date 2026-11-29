@@ -42,6 +42,13 @@ const P_GRENADE := &"parameters/grenade_mix/blend_amount"
 const P_GRENADE_SEEK := &"parameters/grenade_seek/seek_request"
 const P_GRENADE_SPEED := &"parameters/grenade_speed/scale"
 const P_LAYER := &"parameters/layer/blend_amount"
+# Settings > Animations: New (see _build_tree_new).
+const MCfg := preload("res://anim/motion_config.gd")
+const ProLoco := preload("res://anim/pro_locomotion.gd")
+const FootIK := preload("res://anim/foot_ik.gd")
+const NEW_LEGS := ["move", "crouch", "turn", "crouch_turn", "jump", "air", "land", "death"]
+const DEATHS := ["death_front", "death_back", "death_right", "death_left", "death_head_front",
+		"death_head_back", "death_crouch_head"]
 
 var player: Node3D
 var model: Node3D
@@ -98,6 +105,37 @@ var aim_point := Vector3.ZERO
 var posed := {}
 const POSED_BONES := ["RightHand", "LeftHand", "LeftToeBase", "RightToeBase", "Hips", "Neck"]
 
+## Settings > Animations: New, when this body was made (player.gd rebuilds it
+## when the setting changes).
+var new_anims := false
+var _loco: RefCounted                # pro_locomotion.gd: walk / run / sprint
+var _crouch_loco: RefCounted         # pro_locomotion.gd: crouch walk
+var _vel := Vector2.ZERO             # smoothed local velocity (x = right, y = forward)
+var _move_angle := 0.0               # degrees, 0 = forward, 90 = right
+var _accel := Vector2.ZERO           # smoothed local acceleration
+var _stance := 0.0                   # idle .. aiming idle
+var _aim_hold := 0.0
+var _turn_t := -1.0                  # clip time of the turn on the spot (< 0: none)
+var _turn_clip := ""
+var _turn_count := 1
+var _turn_rate := 1.0
+var _turn_from := 0.0                # the legs' world yaw when the turn began
+var _turn_crouch := false
+var _turn_curves := {}               # clip -> [turn_curve, turn_total, length]
+var _jump_t := -1.0                  # take-off clip time (< 0: none)
+var _jump_len := 0.5
+var _land_t := -1.0                  # landing clip time (< 0: none)
+var _land_end := 0.0
+var _fall_speed := 0.0
+var _death := ""
+var _new_lean := 0.0
+## Third-person camera dip on landing (m, + = down; tps_camera.gd).
+var cam_dip := 0.0
+var _dip_vel := 0.0
+## The legs' state in the New tree (NEW_LEGS; for tests).
+var new_legs := ""
+var foot_ik: RefCounted              # anim/foot_ik.gd (New, Medium / High), run by the rig
+
 
 func setup(p: Node3D) -> void:
 	player = p
@@ -122,16 +160,39 @@ func setup(p: Node3D) -> void:
 	model.add_child(tree)
 	tree.root_node = tree.get_path_to(skel.get_parent())
 	tree.add_animation_library(&"", lib)
-	tree.tree_root = _build_tree()
+	new_anims = Settings.new_animations()
+	if new_anims:
+		var pro: AnimationLibrary = load(MCfg.LIBRARY)
+		tree.add_animation_library(&"pro", pro)
+		_loco = ProLoco.new(pro, ["walk", "run", "sprint"], Cfg.MODEL_SCALE)
+		_crouch_loco = ProLoco.new(pro, ["crouch"], Cfg.MODEL_SCALE)
+		for c: String in ["turn_l", "turn_r", "crouch_turn_l", "crouch_turn_r"]:
+			var a := pro.get_animation(c)
+			_turn_curves[c] = [a.get_meta("turn_curve"), absf(float(a.get_meta("turn_total"))), a.length]
+		_jump_len = pro.get_animation("jump_up").length
+		tree.tree_root = _build_tree_new()
+	else:
+		tree.tree_root = _build_tree()
 	tree.active = true
-	_set_legs("idle")
+	if new_anims:
+		_set_legs("move")
+	else:
+		_set_legs("idle")
 	_set_upper("rifle")
 	tree.set(P_LAYER, 1.0)
-	tree.set(P_JUMP_SEEK, Cfg.JUMP_TAKEOFF)
-	tree.set(&"parameters/jump_hold/scale", 0.0)
+	if new_anims:
+		for h: String in ["turn", "cturn", "jump", "land"]:
+			tree.set("parameters/%s_hold/scale" % h, 0.0)
+	else:
+		tree.set(P_JUMP_SEEK, Cfg.JUMP_TAKEOFF)
+		tree.set(&"parameters/jump_hold/scale", 0.0)
 	_last_yaw = player.global_rotation.y
 	rig = Rig.new()
 	rig.name = "TpsRig"
+	if new_anims and q > Settings.Quality.LOW:
+		foot_ik = FootIK.new()
+		rig.foot_ik = foot_ik
+		rig.foot_exclude.assign([player.get_rid()])
 	skel.add_child(rig)
 	skel.skeleton_updated.connect(_on_skeleton_updated)
 	_tilt = Node3D.new()
@@ -393,6 +454,7 @@ func is_body_visible() -> bool:
 
 func fire(empty: bool) -> void:
 	view().fire(empty)
+	_aim_hold = MCfg.AIM_HOLD  # New: the legs take the aiming idle stance
 
 
 func cycle(delay: float) -> void:
@@ -505,7 +567,10 @@ func _process(delta: float) -> void:
 	_update_tracer(delta)
 	_update_aim_point()
 	var dead: bool = player.is_dead
-	_update_legs(delta, dead)
+	if new_anims:
+		_update_legs_new(delta, dead)
+	else:
+		_update_legs(delta, dead)
 	_update_upper(delta, dead)
 
 
@@ -619,6 +684,145 @@ func _update_legs(delta: float, dead: bool) -> void:
 	rig.leg_yaw = _leg_offset
 
 
+# Settings > Animations: New. The legs follow the smoothed velocity in the
+# body's frame: 8-direction blends per gait at the cycle rate that matches
+# the ground speed (anim/pro_locomotion.gd), idle / aiming idle below it.
+func _update_legs_new(delta: float, dead: bool) -> void:
+	var v: Vector3 = player.velocity
+	var b := player.global_basis
+	var raw := Vector2(v.dot(b.x), v.dot(-b.z))
+	var k := clampf(MCfg.BLEND_SMOOTH * delta, 0.0, 1.0)
+	var prev := _vel
+	_vel = _vel.lerp(raw, k)
+	if delta > 0.0:
+		_accel = _accel.lerp((_vel - prev) / delta, clampf(MCfg.LEAN_SMOOTH * delta, 0.0, 1.0))
+	var speed := _vel.length()
+	if speed > MCfg.DIR_HOLD_SPEED:
+		_move_angle = ProLoco.angle_of(_vel)
+	var on_floor: bool = player.is_on_floor()
+	# Jump: take-off (a jump leaves the floor going up; walking off a ledge
+	# only falls), the in-air loop, the landing; the camera dips on landing.
+	if not on_floor:
+		if _air_time == 0.0 and v.y > 1.0:
+			_jump_t = MCfg.JUMP_UP_START
+		_fall_speed = maxf(_fall_speed, -v.y)
+		_land_t = -1.0
+	else:
+		if _air_time > MCfg.LAND_AIR:
+			_land_t = MCfg.JUMP_DOWN_START
+			_land_end = _land_t + (MCfg.LAND_MOVING_TIME if raw.length() > 0.5 else MCfg.JUMP_DOWN_TIME)
+			var peak := minf(_fall_speed * MCfg.DIP_PER_SPEED, MCfg.DIP_MAX)
+			_dip_vel += peak * sqrt(MCfg.DIP_SPRING) * exp(1.0)
+		_fall_speed = 0.0
+		_jump_t = -1.0
+	_air_time = 0.0 if on_floor else _air_time + delta
+	var dt := minf(delta, 0.05)
+	_dip_vel += (-MCfg.DIP_SPRING * cam_dip - MCfg.DIP_DAMP * _dip_vel) * dt
+	cam_dip += _dip_vel * dt
+	var crouch: bool = player.is_crouching()
+	var yaw_delta := wrapf(player.global_rotation.y - _last_yaw, -PI, PI)
+	_last_yaw = player.global_rotation.y
+	_leg_offset = wrapf(_leg_offset - yaw_delta, -PI, PI)
+
+	_aim_hold = maxf(_aim_hold - delta, 0.0)
+	var aim := 1.0 if player.is_aiming() or _aim_hold > 0.0 else 0.0
+	_stance = move_toward(_stance, aim, MCfg.STANCE_SMOOTH * delta)
+
+	var legs := "move"
+	if dead:
+		legs = "death"
+		if _death == "":
+			_death = "death_front"
+			tree.set(&"parameters/death_pick/transition_request", _death)
+	elif _jump_t >= 0.0:
+		_jump_t += delta * MCfg.JUMP_UP_RATE
+		legs = "jump" if _jump_t < _jump_len else "air"
+		tree.set(&"parameters/jump_seek/seek_request", minf(_jump_t, _jump_len))
+	elif _air_time > MCfg.AIR_DELAY:
+		legs = "air"
+	elif _land_t >= 0.0:
+		legs = "land"
+		tree.set(&"parameters/land_seek/seek_request", _land_t)
+		_land_t += delta
+		if _land_t >= _land_end:
+			_land_t = -1.0
+	elif crouch:
+		legs = "crouch"
+	# The legs face the body (the clips walk every way). Standing, they keep
+	# their direction in the world until the aim is TURN_START off, then the
+	# turn clip steps them round (twice, faster, past TURN_DOUBLE).
+	var standing := (legs == "move" or legs == "crouch") and raw.length() < 0.3
+	if not standing or (_turn_t >= 0.0 and crouch != _turn_crouch):
+		_turn_t = -1.0
+	if standing and _turn_t < 0.0 and absf(_leg_offset) > MCfg.TURN_START:
+		_start_turn(crouch)
+	if _turn_t >= 0.0:
+		_step_turn(delta)
+	if _turn_t >= 0.0:
+		legs = "crouch_turn" if _turn_crouch else "turn"
+	elif not standing:
+		_leg_offset = _turn_toward(_leg_offset, 0.0, Cfg.LEG_SLEW * delta)
+	_set_legs(legs)
+	new_legs = legs
+	var mv := 0.0
+	if legs == "move":
+		mv = _loco.apply(tree, "loco", speed, _move_angle)
+		tree.set(&"parameters/move/blend_amount", mv)
+	elif legs == "crouch":
+		mv = _crouch_loco.apply(tree, "crouch", speed, _move_angle)
+		tree.set(&"parameters/crouch/blend_amount", mv)
+	tree.set(&"parameters/still/blend_position", _stance)
+	tree.set(&"parameters/crouch_still/blend_position", _stance)
+	rig.leg_yaw = _leg_offset
+	rig.foot_ground = player.global_position.y
+	rig.foot_on = on_floor and not dead
+	rig.foot_delta = delta
+	var lean := Vector2(_accel.x, _accel.y) * MCfg.LEAN_PER_ACCEL
+	rig.accel_lean = lean.limit_length(MCfg.LEAN_MAX) if legs == "move" or legs == "crouch" else Vector2.ZERO
+	# Running forwards: the upper body leans a little (as the classic run).
+	_new_lean = clampf(_loco.drive(speed, _move_angle).x - 1.0, 0.0, 1.0) * maxf(_vel.normalized().y, 0.0) \
+			if legs == "move" else 0.0
+
+
+# A turn on the spot towards the aim (the legs are _leg_offset off it).
+func _start_turn(crouch: bool) -> void:
+	var side := "r" if _leg_offset > 0.0 else "l"  # legs left of the aim: turn right
+	_turn_clip = ("crouch_turn_" if crouch else "turn_") + side
+	_turn_crouch = crouch
+	_turn_count = 2 if absf(_leg_offset) > MCfg.TURN_DOUBLE else 1
+	_turn_rate = MCfg.TURN_DOUBLE_RATE if _turn_count == 2 else MCfg.TURN_RATE
+	_turn_t = 0.0
+	_turn_from = player.global_rotation.y + _leg_offset
+	tree.set("parameters/%s_clip/transition_request" % ("cturn" if crouch else "turn"), side)
+
+
+# The turn clip's time, and the legs' yaw along its own turn curve, scaled
+# so they end facing the aim (which may still be moving).
+func _step_turn(delta: float) -> void:
+	var c: Array = _turn_curves[_turn_clip]
+	var length: float = c[2]
+	_turn_t += delta * _turn_rate
+	if _turn_t >= length * _turn_count:
+		_turn_t = -1.0
+		_leg_offset = 0.0
+		return
+	var pass_i := int(_turn_t / length)
+	var ct := _turn_t - pass_i * length
+	var curve: PackedFloat32Array = c[0]
+	var x := clampf(ct * 30.0, 0.0, curve.size() - 1.0)
+	var i := mini(int(x), curve.size() - 2)
+	var turned := absf(lerpf(curve[i], curve[i + 1], x - i)) / maxf(c[1], 0.01)
+	var f := clampf((pass_i + turned) / _turn_count, 0.0, 1.0)
+	var yaw: float = player.global_rotation.y
+	_leg_offset = wrapf(_turn_from + wrapf(yaw - _turn_from, -PI, PI) * f - yaw, -PI, PI)
+	tree.set("parameters/%s_seek/seek_request" % ("cturn" if _turn_crouch else "turn"), ct)
+
+
+## The turn on the spot in progress: [clip, turns (1 or 2)], or [] (tests).
+func turning() -> Array:
+	return [_turn_clip, _turn_count] if _turn_t >= 0.0 else []
+
+
 # `from` turned towards `to` by at most `step` (rad), the short way round.
 static func _turn_toward(from: float, to: float, step: float) -> float:
 	var d := wrapf(to - from, -PI, PI)
@@ -699,7 +903,10 @@ func _update_upper(delta: float, dead: bool) -> void:
 
 	rig.frame = Basis(player.global_basis.x, Vector3.UP, -player.global_basis.z)
 	rig.pitch = player.head.rotation.x
-	rig.lean = _run_mix if _legs == "fwd" else 0.0
+	if new_anims:
+		rig.lean = _new_lean
+	else:
+		rig.lean = _run_mix if _legs == "fwd" else 0.0
 	rig.aim_point = aim_point
 	rig.aiming = player.aim_blend()
 	rig.sprint = sprint
@@ -775,7 +982,13 @@ func _build_tree() -> AnimationNodeBlendTree:
 	bt.add_node(&"legs", legs)
 	for i in inputs.size():
 		bt.connect_node(&"legs", i, StringName(inputs[i]))
+	_add_upper(bt)
+	return bt
 
+
+# Upper body (rifle / pistol, reload and grenade mixes) and the layer that
+# puts it over "legs" (Spine and above); the same in both trees.
+func _add_upper(bt: AnimationNodeBlendTree) -> void:
 	var pistol := AnimationNodeBlendSpace1D.new()
 	pistol.min_space = 0.0
 	pistol.max_space = 1.0
@@ -812,7 +1025,78 @@ func _build_tree() -> AnimationNodeBlendTree:
 	bt.connect_node(&"layer", 0, &"legs")
 	bt.connect_node(&"layer", 1, &"grenade_mix")
 	bt.connect_node(&"output", 0, &"layer")
+
+
+## Settings > Animations: New. The legs from the Pro Rifle Pack ("pro/..."):
+##   move        Blend2: still (idle .. aiming idle) | loco_speed (8 directions
+##               x walk / run / sprint, anim/pro_locomotion.gd)
+##   crouch      Blend2: crouch_still (crouch idle .. aiming) | crouch_speed
+##   turn, crouch_turn  the turn 90 clips (side by turn_side / cturn_side),
+##               held and seeked by _update_legs_new (the legs' yaw follows
+##               the clip's own turn curve)
+##   jump (take-off, seeked), air (the in-air loop), land (seeked), death
+##   (death_pick: the clip for the hit's direction)
+func _build_tree_new() -> AnimationNodeBlendTree:
+	var bt := AnimationNodeBlendTree.new()
+	bt.add_node(&"still", ProLoco.pair("idle", "idle_aim"))
+	ProLoco.add_moving(bt, "loco", ["walk", "run", "sprint"])
+	var move := AnimationNodeBlend2.new()
+	move.set_use_sync(true)
+	bt.add_node(&"move", move)
+	bt.connect_node(&"move", 0, &"still")
+	bt.connect_node(&"move", 1, &"loco_speed")
+	bt.add_node(&"crouch_still", ProLoco.pair("crouch_idle", "crouch_aim"))
+	ProLoco.add_moving(bt, "crouch", ["crouch"])
+	var crouch := AnimationNodeBlend2.new()
+	crouch.set_use_sync(true)
+	bt.add_node(&"crouch", crouch)
+	bt.connect_node(&"crouch", 0, &"crouch_still")
+	bt.connect_node(&"crouch", 1, &"crouch_speed")
+	_held_pair(bt, "turn", "turn_l", "turn_r")
+	_held_pair(bt, "cturn", "crouch_turn_l", "crouch_turn_r")
+	_held(bt, "jump", ProLoco.clip("jump_up"))
+	bt.add_node(&"air", ProLoco.clip("jump_loop"))
+	_held(bt, "land", ProLoco.clip("jump_down"))
+	var deaths := AnimationNodeTransition.new()
+	deaths.xfade_time = 0.0
+	for i in DEATHS.size():
+		deaths.add_input(DEATHS[i])
+		bt.add_node(StringName("d_" + DEATHS[i]), ProLoco.clip(DEATHS[i]))
+	bt.add_node(&"death_pick", deaths)
+	for i in DEATHS.size():
+		bt.connect_node(&"death_pick", i, StringName("d_" + DEATHS[i]))
+	var legs := AnimationNodeTransition.new()
+	legs.xfade_time = MCfg.TURN_FADE
+	var inputs := ["move", "crouch", "turn_seek", "cturn_seek", "jump_seek", "air", "land_seek", "death_pick"]
+	for i in inputs.size():
+		legs.add_input(NEW_LEGS[i])
+	bt.add_node(&"legs", legs)
+	for i in inputs.size():
+		bt.connect_node(&"legs", i, StringName(inputs[i]))
+	_add_upper(bt)
 	return bt
+
+
+# <name>_seek (TimeSeek) <- <name>_hold (TimeScale, 0: the time is set by seeking) <- node.
+static func _held(bt: AnimationNodeBlendTree, name: String, node: AnimationNode) -> void:
+	bt.add_node(StringName(name + "_clip"), node)
+	bt.add_node(StringName(name + "_hold"), AnimationNodeTimeScale.new())
+	bt.add_node(StringName(name + "_seek"), AnimationNodeTimeSeek.new())
+	bt.connect_node(StringName(name + "_hold"), 0, StringName(name + "_clip"))
+	bt.connect_node(StringName(name + "_seek"), 0, StringName(name + "_hold"))
+
+
+# _held over <name>_side, a Transition "l" / "r" between two clips.
+static func _held_pair(bt: AnimationNodeBlendTree, name: String, left: String, right: String) -> void:
+	var side := AnimationNodeTransition.new()
+	side.xfade_time = 0.0
+	side.add_input("l")
+	side.add_input("r")
+	bt.add_node(StringName(name + "_l"), ProLoco.clip(left))
+	bt.add_node(StringName(name + "_r"), ProLoco.clip(right))
+	_held(bt, name, side)
+	bt.connect_node(StringName(name + "_clip"), 0, StringName(name + "_l"))
+	bt.connect_node(StringName(name + "_clip"), 1, StringName(name + "_r"))
 
 
 # A gait: <g> = Blend2 of <g>_walk_speed (TimeScale <- walk clip) and

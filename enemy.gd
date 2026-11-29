@@ -802,7 +802,7 @@ func _set_state(new_state: State) -> void:
 			# round first so it still falls away from the shot.
 			var forward := -global_basis.z
 			forward.y = 0.0
-			if _last_hit_dir.dot(forward.normalized()) > 0.3:
+			if _spins_on_death() and _last_hit_dir.dot(forward.normalized()) > 0.3:
 				var spin := create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 				spin.tween_property(self, "rotation:y", rotation.y + PI, 0.3)
 		State.HIT:
@@ -813,6 +813,13 @@ func _set_state(new_state: State) -> void:
 			_sfx.play()
 		State.ARMED:
 			_beep_timer = 0.0
+
+
+## Shot from behind, the body turns round so the death clip (which falls
+## backwards) still falls away from the shot. tactical_soldier.gd's New
+## animations have a clip per direction instead.
+func _spins_on_death() -> bool:
+	return true
 
 
 ## The first clip (a random point in it, so a group doesn't walk in sync).

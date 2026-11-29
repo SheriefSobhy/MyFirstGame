@@ -33,6 +33,17 @@ var upper_hips := Quaternion.IDENTITY  # the upper clip's hips (skeleton space)
 var upper := 1.0              # 0..1, how much of 2. applies
 var pitch := 0.0              # rad, camera pitch (+ = up)
 var lean := 0.0               # 0..1, running (Cfg.RUN_LEAN)
+## Settings > Animations: New: acceleration lean (rad; x = towards the right,
+## y = forwards), on the lowest spine bone.
+var accel_lean := Vector2.ZERO
+## ... and foot IK (anim/foot_ik.gd, Medium / High), after the legs' turn and
+## before the gun and hands are placed: the feet's ground (world y), on
+## (standing on the floor, alive), the frame's delta, what the rays skip.
+var foot_ik: RefCounted
+var foot_ground := 0.0
+var foot_on := false
+var foot_delta := 0.016
+var foot_exclude: Array[RID] = []
 var aim_point := Vector3.ZERO
 var hold := "rifle"
 var aiming := 0.0             # 0..1
@@ -100,6 +111,8 @@ func _process_modification() -> void:
 		var hp := skel.get_bone_global_pose(_hips)
 		hp.basis = Basis(up, leg_yaw) * hp.basis
 		skel.set_bone_global_pose(_hips, hp)
+	if foot_ik:
+		foot_ik.apply(skel, foot_ground, foot_exclude, foot_delta, foot_on)
 
 	# 2. The upper clip's posture: Spine as if the hips were the upper clip's.
 	var s0 := _spine[0]
@@ -126,6 +139,10 @@ func _process_modification() -> void:
 		bent += total * share
 		var g := skel.get_bone_global_pose(b)
 		g.basis = Basis(right, p) * Basis(up, -over / _spine.size()) * g.basis
+		if i == 0 and accel_lean.length_squared() > 1e-8:
+			var fwd_s := (to_skel.basis * frame.z).normalized()
+			g.basis = Basis(up.cross(fwd_s).normalized(), accel_lean.y) \
+					* Basis(up.cross(right).normalized(), accel_lean.x) * g.basis
 		skel.set_bone_global_pose(b, g)
 
 	# 3. The gun.

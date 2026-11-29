@@ -9,6 +9,7 @@ extends SceneTree
 
 const Weapons := preload("res://weapon_stats.gd")
 const Cfg := preload("res://tps/tps_config.gd")
+const MCfg := preload("res://anim/motion_config.gd")
 const Progression := preload("res://progression_config.gd")
 const SETTINGS_PATH := "user://settings.cfg"
 const PLATFORM := Vector3(0, 60, 0)
@@ -99,7 +100,18 @@ func _run() -> void:
 	await _test_shooting()
 	await _test_muzzle_blocked()
 	await _test_aim_assist()
+	# Settings > Animations: the classic legs, then the New ones (the body is
+	# rebuilt when the setting changes).
+	settings.animations = "classic"
+	settings.changed.emit()
+	await frames(3)
+	check(not player.tps_character().new_anims, "Animations: Classic rebuilds the body with the classic tree")
 	await _test_locomotion()
+	settings.animations = "new"
+	settings.changed.emit()
+	await frames(3)
+	check(player.tps_character().new_anims, "Animations: New (the default) rebuilds it with the Pro Rifle Pack")
+	await _test_locomotion_new()
 	await _test_actions()
 	await _test_touch()
 	await _test_tuning()
@@ -651,6 +663,134 @@ func _test_locomotion() -> void:
 	check(body._legs == "air", "jump: the jump clip")
 	await seconds(1.2)
 	check(body._legs == "idle", "landed: back to locomotion")
+
+
+# Settings > Animations: New (anim/pro_locomotion.gd): 8 directions per gait,
+# the legs facing the body, the planted foot still at every speed.
+func _test_locomotion_new() -> void:
+	_put_player(Vector3.ZERO)
+	var body: Node3D = player.tps_character()
+	await seconds(2.0)  # (placing the player turned it: the legs turn round first)
+	check(body.new_legs == "move" and body.tree.get("parameters/move/blend_amount") < 0.05,
+			"New: standing = idle (%s, move %.2f)" % [body.new_legs, body.tree.get("parameters/move/blend_amount")])
+	player.touch_move = Vector2(0, -1)
+	await seconds(0.25)
+	check(body.rig.accel_lean.y > 0.01, "New: setting off leans forward a little (%.1f deg)" % rad_to_deg(body.rig.accel_lean.y))
+	await seconds(0.75)
+	var lv: Vector3 = body._loco.drive(Vector2(player.velocity.x, player.velocity.z).length(), 0.0)
+	check(lv.x > 1.95 and lv.x < 2.05 and body.tree.get("parameters/move/blend_amount") > 0.95,
+			"New: 5 m/s forward = the run gait (level %.2f)" % lv.x)
+	var slide := await _foot_slide(body)
+	check(slide < 0.5, "New: running forward, the planted foot moves %.2f m/s" % slide)
+	await _shot("m1_run_forward")
+	var dirs := [[Vector2(0.7, -0.7), "forward-right"], [Vector2(-0.7, -0.7), "forward-left"],
+			[Vector2(1, 0), "right"], [Vector2(-1, 0), "left"], [Vector2(0.7, 0.7), "back-right"],
+			[Vector2(-0.7, 0.7), "back-left"], [Vector2(0, 1), "back"]]
+	for d: Array in dirs:
+		_put_player(Vector3.ZERO)
+		player.touch_move = d[0]
+		await seconds(0.8)
+		check(body.new_legs == "move" and absf(body._leg_offset) < 0.1 and absf(body.rig.twist) <= Cfg.CHEST_TWIST + 0.01,
+				"New: %s: legs face the body (%.0f deg), the %s clips (angle %.0f)" % [d[1], rad_to_deg(body._leg_offset), d[1], body._move_angle])
+		slide = await _foot_slide(body)
+		# The pack's "run backward right" slips a little by itself (its feet
+		# measure 3.96 m/s against 4.4-4.9 for the others; 0.4-0.7 m/s here).
+		var limit := 0.65 if d[1] == "back-right" else 0.5
+		check(slide < limit, "New: %s: the planted foot moves %.2f m/s" % [d[1], slide])
+		await _shot("m2_" + String(d[1]).replace("-", "_"))
+	# Sprint: the sprint gait (any direction), the rifle carried low.
+	_put_player(Vector3(0, 0, 12))
+	player.touch_move = Vector2(0, -1)
+	Input.action_press("sprint")
+	await seconds(1.0)
+	var sp := Vector2(player.velocity.x, player.velocity.z).length()
+	check(body._loco.drive(sp, 0.0).x > 2.9, "New: sprinting at %.1f m/s = the sprint gait" % sp)
+	slide = await _foot_slide(body)
+	check(slide < 0.6, "New: sprinting, the planted foot moves %.2f m/s" % slide)
+	await _shot("m3_sprint")
+	var base_fov: float = settings.tps_camera_value("fov")
+	check(player.sprint_fov() > MCfg.SPRINT_FOV * 0.8 and absf(player.camera.fov - base_fov - player.sprint_fov()) < 0.1,
+			"New: sprinting widens the view by %.1f deg" % player.sprint_fov())
+	Input.action_release("sprint")
+	player.touch_move = Vector2.ZERO
+	_put_player(Vector3.ZERO)
+	await seconds(0.12)
+	check(player.sprint_fov() > 0.5, "New: and eases back (%.1f deg after 0.1 s)" % player.sprint_fov())
+	await seconds(0.8)
+	check(player.sprint_fov() < 0.05 and absf(player.camera.fov - base_fov) < 0.1, "New: back to the normal view")
+	# Crouched: idle, then the crouch walk in 8 directions.
+	Input.action_press("crouch")
+	await seconds(0.6)
+	check(body.new_legs == "crouch", "New: crouch idle")
+	for d: Array in [[Vector2(0, -1), "forward"], [Vector2(0.7, 0.7), "back-right"], [Vector2(-1, 0), "left"]]:
+		player.touch_move = d[0]
+		await seconds(0.7)
+		slide = await _foot_slide(body)
+		check(body.new_legs == "crouch" and slide < 0.45, "New: crouch walk %s, the planted foot moves %.2f m/s" % [d[1], slide])
+	await _shot("m4_crouch_walk")
+	player.touch_move = Vector2.ZERO
+	Input.action_release("crouch")
+	await seconds(0.6)
+	# Turning on the spot: the legs stay within 60 deg, then turn 90 steps
+	# them round; 180 = a faster double turn; crouched = the crouching turn.
+	_put_player(Vector3.ZERO)
+	await seconds(0.5)
+	player.rotate_y(deg_to_rad(45))
+	await seconds(0.4)
+	check(body.turning().is_empty() and absf(rad_to_deg(body._leg_offset) + 45.0) < 5.0,
+			"New: aim 45 deg off: the legs stay (%.0f deg)" % rad_to_deg(body._leg_offset))
+	player.rotate_y(deg_to_rad(35))
+	await frames(3)
+	var t: Array = body.turning()
+	check(t.size() == 2 and t[0] == "turn_l" and t[1] == 1 and body.new_legs == "turn",
+			"New: past 60 deg: the turn 90 left clip (%s)" % [t])
+	await frames(12)
+	await _shot("m5_turn_left")
+	await seconds(1.0)
+	check(body.turning().is_empty() and absf(body._leg_offset) < 0.05, "New: turned: the legs face the aim again")
+	player.rotate_y(deg_to_rad(-170))
+	await frames(3)
+	t = body.turning()
+	check(t.size() == 2 and t[0] == "turn_r" and t[1] == 2, "New: 170 deg the other way: a double turn right (%s)" % [t])
+	var t0 := Time.get_ticks_msec()
+	while not body.turning().is_empty() and Time.get_ticks_msec() - t0 < 3000:
+		await frames(1)
+	var took := (Time.get_ticks_msec() - t0) / 1000.0
+	check(body.turning().is_empty() and absf(body._leg_offset) < 0.05 and took < 2.0 / MCfg.TURN_RATE,
+			"New: the double turn takes %.2f s (two single turns: %.2f)" % [took, 2.0 / MCfg.TURN_RATE])
+	Input.action_press("crouch")
+	await seconds(0.5)
+	player.rotate_y(deg_to_rad(80))
+	await frames(3)
+	check(body.new_legs == "crouch_turn" and body.turning()[0] == "crouch_turn_l", "New: crouched: the crouching turn")
+	await frames(12)
+	await _shot("m5b_crouch_turn")
+	await seconds(1.2)
+	Input.action_release("crouch")
+	await seconds(0.5)
+	# Jump: take-off, the in-air loop, the landing and a camera dip.
+	_put_player(Vector3.ZERO)
+	await seconds(0.4)
+	player.request_jump()
+	await seconds(0.12)
+	check(body.new_legs == "jump", "New: jump: the take-off clip")
+	await _shot("m6_jump_takeoff")
+	await seconds(0.35)
+	check(body.new_legs == "air", "New: in the air: the jump loop")
+	await _shot("m6b_jump_air")
+	t0 = Time.get_ticks_msec()
+	while not player.is_on_floor() and Time.get_ticks_msec() - t0 < 2000:
+		await frames(1)
+	await frames(2)
+	check(body.new_legs == "land", "New: touching down: the landing clip")
+	var dip := 0.0
+	for i in 20:
+		await frames(1)
+		dip = maxf(dip, body.cam_dip)
+	check(dip > 0.02 and dip <= MCfg.DIP_MAX + 0.02, "New: the camera dips on landing (%.2f m)" % dip)
+	await _shot("m6c_jump_land")
+	await seconds(0.8)
+	check(body.new_legs == "move" and absf(body.cam_dip) < 0.01, "New: then back to locomotion, the camera back up")
 
 
 # How far the back leans from upright (hips -> neck, as posed), rad.

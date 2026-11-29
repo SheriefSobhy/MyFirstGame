@@ -44,6 +44,11 @@ var left_handed := false     # touch controls mirrored: joystick right, buttons 
 var touch_opacity := 1.0     # touch buttons and joystick
 ## "fpp" (first person) or "tpp" (third person over the shoulder, tps/).
 var camera_mode := "fpp"
+## "new" (Pro Rifle Pack motion: anim/, tps_character / tactical_soldier new
+## trees, foot IK, directional deaths, ragdolls, sprint FOV) or "classic"
+## (the earlier setup, kept as a fallback). The third-person body rebuilds
+## at once; soldiers take it when they spawn.
+var animations := "new"
 ## Camera Tuning overrides (tps_config.gd TUNING keys); missing = the default.
 var tps_cam := {}
 ## Moved / resized touch buttons: name -> {"pos": Vector2, "scale": float}.
@@ -132,6 +137,11 @@ func set_value(key: String, value: Variant) -> void:
 	changed.emit()
 
 
+## Settings > Animations is New (the default).
+func new_animations() -> bool:
+	return animations != "classic"
+
+
 ## A third-person camera number (tps_config.gd TUNING).
 func tps_camera_value(key: String) -> float:
 	return tps_cam.get(key, TpsCfg.TUNING[key][3])
@@ -178,6 +188,7 @@ func save_settings() -> void:
 	cfg.set_value("graphics", "quality", quality)
 	cfg.set_value("graphics", "auto_quality", auto_quality)
 	cfg.set_value("graphics", "fps_cap", fps_cap)
+	cfg.set_value("graphics", "animations", animations)
 	cfg.set_value("gameplay", "damage_numbers", damage_numbers)
 	cfg.set_value("gameplay", "haptics", haptics)
 	cfg.set_value("gameplay", "aim_assist", aim_assist)
@@ -271,6 +282,7 @@ func _load() -> void:
 		fps_cap = int(cfg.get_value("graphics", "fps_cap", fps_cap))
 		if not fps_cap in FPS_CAPS:
 			fps_cap = 60
+		animations = "classic" if str(cfg.get_value("graphics", "animations", "new")) == "classic" else "new"
 		damage_numbers = bool(cfg.get_value("gameplay", "damage_numbers", damage_numbers))
 		haptics = bool(cfg.get_value("gameplay", "haptics", haptics))
 		aim_assist = bool(cfg.get_value("gameplay", "aim_assist", aim_assist))

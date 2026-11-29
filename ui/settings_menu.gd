@@ -14,6 +14,7 @@ var _reset_armed := false
 var controls_editor: ControlsEditor
 var fps_buttons: Array[Button] = []
 var camera_buttons: Array[Button] = []   # FPP, TPP
+var anim_buttons: Array[Button] = []     # New, Classic
 var tuning_button: Button                # debug option, third person only
 var camera_tuning: CameraTuning          # made the first time it opens
 var left_handed_button: CheckButton
@@ -130,6 +131,24 @@ func _build_extra_rows() -> void:
 			_refresh_tuning_button())
 		cam_row.add_child(b)
 		camera_buttons.append(b)
+	# Animations: New (Pro Rifle Pack motion) / Classic (the earlier setup).
+	var anim_label := Label.new()
+	anim_label.text = "Animations"
+	anim_label.size_flags_horizontal = SIZE_EXPAND_FILL
+	anim_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	cam_row.add_child(anim_label)
+	var anim_group := ButtonGroup.new()
+	for style: String in ["new", "classic"]:
+		var b := Button.new()
+		b.name = "Anim" + style.capitalize()
+		b.text = style.capitalize()
+		b.toggle_mode = true
+		b.button_group = anim_group
+		b.custom_minimum_size = Vector2(130, 60)
+		b.tooltip_text = "Smoother movement, turns, jumps and deaths" if style == "new" else "The earlier animations"
+		b.pressed.connect(func() -> void: Settings.set_value("animations", style))
+		cam_row.add_child(b)
+		anim_buttons.append(b)
 	box.add_child(cam_row)
 	box.move_child(cam_row, fps_row.get_index() + 1)
 
@@ -254,6 +273,8 @@ func _refresh() -> void:
 	left_handed_button.set_pressed_no_signal(Settings.left_handed)
 	camera_buttons[0].set_pressed_no_signal(Settings.camera_mode != "tpp")
 	camera_buttons[1].set_pressed_no_signal(Settings.camera_mode == "tpp")
+	anim_buttons[0].set_pressed_no_signal(Settings.new_animations())
+	anim_buttons[1].set_pressed_no_signal(not Settings.new_animations())
 	_refresh_tuning_button()
 	# Resetting is for the menus, not the middle of a match.
 	(%DebugReset as Button).visible = not Progress.in_match()

@@ -293,7 +293,7 @@ Each test is a SceneTree script that prints PASS/FAIL and exits 1 on failure:
 
 Tests: `test_progression`, `test_economy`, `test_game_loop`, `test_maps`,
 `test_weapons`, `test_combat_feel`, `test_enemies`, `test_mobile`,
-`test_training`, `test_touch`, `test_soldiers`, `test_missions`, `test_drops`, `test_tps`, `test_attachments`, `test_navigation` (run that one with `--fixed-fps 60`). Most accept `-- --shots <folder>`
+`test_training`, `test_touch`, `test_soldiers`, `test_missions`, `test_drops`, `test_tps`, `test_attachments`, `test_motion`, `test_navigation` (run that one with `--fixed-fps 60`). Most accept `-- --shots <folder>`
 (without `--headless`) to save screenshots for a visual check.
 
 - Under a tool script, `Progress` starts empty and saves to
@@ -473,6 +473,51 @@ switches live (pause menu Settings). Every number: `tps/tps_config.gd`.
   `files/tps_shots/`, then quits). Lab tools (window): `tools/tps_lab.gd`
   (body from outside per move state), `tools/tps_anim_lab.gd` (raw FBX vs clip).
   A24 Medium, Yard Combat: TPP ~37 fps, FPP ~39.
+
+## Motion: Settings > Animations New / Classic (`anim/`)
+
+`Settings.animations` "new" (default) / "classic" (settings.cfg [graphics]
+animations; `Settings.new_animations()`). Classic = the earlier trees,
+untouched. The TPP body rebuilds at once (`player._rebuild_third_person_body`);
+soldiers take it when they spawn. Zombies never change. Visual only: no
+speed, hitbox, damage, navigation, AI or control changes. Numbers:
+`anim/motion_config.gd`.
+
+- Clips: Mixamo Pro Rifle Pack (`art_source/mixamo/pro_rifle_pack/`) ->
+  `mixamo_anims.gd -- --only rifle_pro` -> `rifle_pro_anims.res` (added to
+  the trees as library "pro"), then `tools/loco_calibrate.gd -- --write`
+  (planted-toe speed measured in engine at 120 Hz -> `ground_speed`; the
+  30 fps import estimate was off for the back/left runs). Specials: "loco"
+  (in place, loop starts at the left foot's swing so every loop is in
+  step), "turn" (hips yaw stripped -> `turn_curve` / `turn_total` meta),
+  "inplace" (jump), "mirror" (death_left from "death from right").
+- `anim/pro_locomotion.gd`: per gait a BlendSpace1D over the move angle
+  (8 clips, back at both ends), gaits in a BlendSpace1D by level, every clip
+  stretched to `CYCLE` (sync on), one TimeScale = cycle rate from the ground
+  speed. A gait plays alone (time-scaled) except within `GAIT_BAND` of the
+  geometric mean of two gaits' speeds. Player 5 m/s = run, sprint = sprint.
+  `run_br` slips ~0.5 m/s by itself (test_tps allows 0.65 there).
+- TPP (`tps_character.gd` `_build_tree_new` / `_update_legs_new`): legs
+  face the body; standing, they keep their world yaw until 60 deg off, then
+  turn 90 (seeked; leg_yaw follows the clip's turn curve scaled to the
+  angle), > 135 = double turn, faster; crouch versions. Jump: take-off from
+  `JUMP_UP_START`, air loop, landing (shorter when moving), `cam_dip`
+  spring read by `tps_camera.gd`. Acceleration lean on Spine (`rig.accel_lean`).
+- Soldier (`tactical_soldier.gd` `_tree_root_new`): same locomotion; turning
+  on the spot loops the stripped turn clips at the yaw rate; lean + foot IK
+  in `anim/soldier_motion.gd`. Deaths: `ProLoco.death_clip` by the hit's
+  direction (no spin round, `_spins_on_death`). High quality: `anim/ragdoll.gd`
+  0.25 s into the clip (layer 0 / mask 1: visual only, max 3, bones sink
+  with the corpse).
+- Foot IK (`anim/foot_ik.gd`, Medium/High): 2 rays per character, hips drop,
+  leg IK; TPP inside the rig (after leg_yaw, before the gun), soldiers within
+  22 m of the camera. Flat ground = no change.
+- Sprint FOV (`player._update_sprint_fov`): +6 deg added on top of whatever
+  set `camera.fov`; look speed ignores it.
+- Tests: `test_motion` (deaths, ragdolls, foot IK on a slope, Classic),
+  test_tps (Classic legs, then New: 8 directions' foot slip, sprint FOV,
+  turns, jump). PC bench: soldiers demo flag option `bench` (uncapped,
+  fixed seed), e.g. `yard tpp medium bench`.
 
 ## Enemy models (Mixamo)
 

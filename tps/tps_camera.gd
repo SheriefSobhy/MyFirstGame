@@ -94,6 +94,8 @@ func update(player: Node3D, delta: float) -> void:
 	# Sight view: the camera glides to the body's eyes (its head and gear
 	# hide on the way, tps_character.gd; the arms and gun stay).
 	var sight: float = player.sight_blend()
+	if body:
+		pos.y -= body.cam_dip  # Animations New: a dip on landing
 	pos = pos.lerp(_eye(player, body), sight)
 	var shake := cam.rotation  # set by player.gd's feel effects
 	cam.global_position = pos
