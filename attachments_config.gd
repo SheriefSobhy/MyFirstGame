@@ -24,21 +24,22 @@ const BASE_FOV := 75.0
 ##  hear        the range soldiers hear your shots from
 ##  volume_db   added to the shot's volume (and its echo)
 ##  flash       false = no muzzle flash
-## Sights: view "reflex" (look through the glass at a reticle on it) or
-## "scope" (full-screen lens with its reticle, like the Sniper's own scope);
-## zoom: magnification (0 = the weapon's own aim zoom); lens: the scope
-## lens radius on screen (share of its height); reticle: drawn in the sight.
+## Sights (PUBG Mobile look, every one a 3D model in front of the eye, sized
+## on the screen by SIGHT_VIEW): view "reflex" (1x: look through the glass at
+## the reticle on it) or "scope" (the view zooms; outside the lens it is
+## blurred / darkened, inside it the reticle is drawn on the screen centre:
+## effects/lens_view.gdshader); zoom: magnification; reticle: its style.
 const LIST := {
 	"red_dot": {"name": "Red Dot Sight", "short": "Red Dot", "slot": "sight", "price": 200, "level": 1, "weight": 5.0,
 			"view": "reflex", "zoom": 0.0, "reticle": "dot", "ads_time": 1.0},
 	"holo": {"name": "Holographic Sight", "short": "Holo", "slot": "sight", "price": 350, "level": 3, "weight": 4.0,
 			"view": "reflex", "zoom": 0.0, "reticle": "holo", "ads_time": 1.0},
 	"x2": {"name": "2x Scope", "short": "2x", "slot": "sight", "price": 500, "level": 5, "weight": 3.0,
-			"view": "scope", "zoom": 2.0, "lens": 0.47, "reticle": "x2", "ads_time": 1.1},
+			"view": "scope", "zoom": 2.0, "reticle": "x2", "ads_time": 1.1},
 	"x4": {"name": "4x Scope", "short": "4x", "slot": "sight", "price": 800, "level": 8, "weight": 2.0,
-			"view": "scope", "zoom": 4.0, "lens": 0.45, "reticle": "x4", "ads_time": 1.25},
+			"view": "scope", "zoom": 4.0, "reticle": "x4", "ads_time": 1.25},
 	"x8": {"name": "8x Scope", "short": "8x", "slot": "sight", "price": 1300, "level": 12, "weight": 1.0,
-			"view": "scope", "zoom": 8.0, "lens": 0.43, "reticle": "x8", "ads_time": 1.4},
+			"view": "scope", "zoom": 8.0, "reticle": "x8", "ads_time": 1.4},
 	"suppressor": {"name": "Suppressor", "short": "Suppressor", "slot": "muzzle", "price": 700, "level": 6, "weight": 2.0,
 			"hear": 0.3, "volume_db": -11.0, "flash": false},
 	"compensator": {"name": "Compensator", "short": "Comp", "slot": "muzzle", "price": 300, "level": 2, "weight": 4.0,
@@ -98,7 +99,36 @@ const MOUNTS := {
 }
 ## Height of each sight's line (the centre of its glass / tube) above the
 ## bottom of its mount (tools/blender/build_attachments.py).
-const SIGHT_LINE := {"red_dot": 0.024, "holo": 0.029, "x2": 0.032, "x4": 0.034, "x8": 0.042}
+const SIGHT_LINE := {"red_dot": 0.026, "holo": 0.03, "x2": 0.034, "x4": 0.036, "x8": 0.044}
+## How big each sight looks while aiming (landscape phone, as in PUBG
+## Mobile): `screen` = share of the screen's width taken by the reflex
+## sight's rear frame / the scope's lens, `half` = that frame's half-width /
+## the lens radius (m) and `at` = how far it is along the barrel from the
+## sight's mount (m, - = towards the eye; build_attachments.py). player.gd
+## moves the gun so it is that size at the current screen shape: Red Dot
+## frame 13%, Holo frame 22% (its window ~16%), 2x lens 25%, 4x 32% (the
+## body ~55%), 8x 38%.
+const SIGHT_VIEW := {
+	"red_dot": {"screen": 0.13, "half": 0.0155, "at": -0.006},
+	"holo": {"screen": 0.2202, "half": 0.0173, "at": -0.012},
+	"x2": {"screen": 0.25, "half": 0.0155, "at": -0.05},
+	"x4": {"screen": 0.32, "half": 0.0195, "at": -0.066},
+	"x8": {"screen": 0.38, "half": 0.021, "at": -0.154},
+}
+## The field of view the gun and sight are drawn with while aiming through a
+## scope (the world zooms, the model keeps this size: player.gd scales the
+## view model like a second projection).
+const SIGHT_MODEL_FOV := 75.0
+## Scope view: outside the lens. High: the world blurred (px at 1080p, and how
+## much darker at the screen edge); Low / Medium: a soft dark vignette.
+const LENS_BLUR_PX := 7.0
+const LENS_BLUR_DARK := 0.3
+const LENS_VIGNETTE := Vector2(0.35, 0.78)   # darkness at the lens rim, at 2.2 x its radius
+## Inside the lens: how dark its edge gets, from this share of its radius out.
+const LENS_EDGE := Vector2(0.94, 0.5)
+## Reticle colours (illuminated ink).
+const RETICLE_RED := Color(1.0, 0.13, 0.06)
+const RETICLE_GREEN := Color(0.25, 1.0, 0.3)
 const EXT_PLATE_DROP := 0.026
 ## Muzzle devices' length (the muzzle flash moves to their end).
 const MUZZLE_LENGTH := {"suppressor": 0.156, "compensator": 0.054}

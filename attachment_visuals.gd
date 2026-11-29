@@ -42,11 +42,11 @@ static func parts_of(model: Node3D) -> Dictionary:
 ## `tip`, `parts` from the model). The model must be at rest (no reload).
 ## Returns {"sight_point": Vector3 (the sight line's centre, gun space) or
 ## null when no sight is mounted, "muzzle_ext": m the muzzle moved forward,
-## "hidden": [parts hidden]}.
+## "hidden": [parts hidden], "eyepiece": a scope's eyepiece centre (Node3D) or null}.
 static func mount(model: Node3D, w: Dictionary, equipped: Dictionary, tip: Vector3, parts: Dictionary) -> Dictionary:
 	var vm := String(w.view_model)
 	var mounts: Dictionary = Cfg.MOUNTS.get(vm, {})
-	var info := {"sight_point": null, "muzzle_ext": 0.0, "hidden": []}
+	var info := {"sight_point": null, "muzzle_ext": 0.0, "hidden": [], "eyepiece": null}
 	for slot: String in equipped:
 		var id: String = equipped[slot]
 		if not Cfg.LIST.has(id) or not Cfg.fits(vm, id):
@@ -66,9 +66,16 @@ static func mount(model: Node3D, w: Dictionary, equipped: Dictionary, tip: Vecto
 				if Cfg.LIST[id].view == "reflex":
 					_add_reticle(node, Cfg.LIST[id].reticle, line)
 				info.sight_point = at * Vector3(0.0, line, 0.0)
-				if Cfg.LIST[id].view == "scope" and parts.has("scope"):
-					parts.scope.visible = false
-					info.hidden.append(parts.scope)
+				if Cfg.LIST[id].view == "scope":
+					# The eyepiece's centre: the lens circle of the scope view.
+					var eye := Node3D.new()
+					eye.name = PREFIX + "eyepiece"
+					eye.position = Vector3(Cfg.SIGHT_VIEW[id].at, line, 0.0)
+					node.add_child(eye)
+					info.eyepiece = eye
+					if parts.has("scope"):
+						parts.scope.visible = false
+						info.hidden.append(parts.scope)
 			"muzzle":
 				var x: float = tip.x
 				if id == "suppressor":
@@ -183,6 +190,12 @@ static func _mesh(piece: String) -> Mesh:
 		var scene := SCENE.instantiate()
 		for mi: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
 			_pieces[String(mi.name)] = mi.mesh
+			# Little specular: seen edge-on from the eye (the scopes' eyecups
+			# while aiming), Fresnel made dark rubber shine like the ground.
+			for s in mi.mesh.get_surface_count():
+				var m := mi.mesh.surface_get_material(s) as BaseMaterial3D
+				if m != null:
+					m.metallic_specular = 0.12
 		scene.free()
 	return _pieces.get(piece)
 
@@ -209,7 +222,7 @@ static func _add_riser(sight: Node3D, height: float) -> void:
 # the eye (red dot, or the holographic ring and dot).
 static func _add_reticle(sight: Node3D, kind: String, line: float) -> void:
 	var quad := QuadMesh.new()
-	quad.size = Vector2.ONE * (0.016 if kind == "holo" else 0.0045)
+	quad.size = Vector2.ONE * (0.004 if kind == "holo" else 0.0035)
 	var mi := MeshInstance3D.new()
 	mi.name = PREFIX + "reticle"
 	mi.mesh = quad
@@ -226,7 +239,7 @@ static func glass_material() -> Material:
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
-		m.albedo_color = Color(0.55, 0.8, 1.0, 0.1)
+		m.albedo_color = Color(0.85, 0.88, 0.9, 0.025)
 		_glass = m
 	return _glass
 
@@ -234,7 +247,7 @@ static func glass_material() -> Material:
 ## The reticle drawn on a reflex sight's glass ("dot" or "holo").
 static func reticle_material(kind: String) -> Material:
 	if not _reticles.has(kind):
-		var size := 128 if kind == "holo" else 32
+		var size := 64 if kind == "holo" else 32
 		var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 		var c := (size - 1) * 0.5
 		for y in size:
@@ -242,7 +255,7 @@ static func reticle_material(kind: String) -> Material:
 				var d := Vector2(x - c, y - c).length() / c   # 0 centre .. 1 edge
 				var a := 0.0
 				if kind == "holo":
-					a = maxf(1.0 - smoothstep(0.035, 0.08, d), 1.0 - smoothstep(0.03, 0.07, absf(d - 0.78)))
+					a = maxf(1.0 - smoothstep(0.12, 0.22, d), 1.0 - smoothstep(0.08, 0.16, absf(d - 0.78)))
 				else:
 					a = (1.0 - smoothstep(0.15, 0.45, d)) + (1.0 - smoothstep(0.0, 1.0, d)) * 0.25
 				img.set_pixel(x, y, Color(1.0, 0.12, 0.06, clampf(a, 0.0, 1.0)))

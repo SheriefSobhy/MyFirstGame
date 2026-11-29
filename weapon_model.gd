@@ -90,7 +90,7 @@ static func add_red_dot(model: Node3D, spot: Vector3, model_scale: float) -> Vec
 	glass_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glass_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	glass_mat.albedo_color = Color(0.55, 0.8, 1.0, 0.12)
+	glass_mat.albedo_color = Color(0.85, 0.88, 0.9, 0.025)
 	glass.material_override = glass_mat
 	glass.position = window_center
 	glass.rotation.y = PI / 2.0  # face along the barrel

@@ -7,7 +7,9 @@ extends RefCounted
 ##  - a sphere cast from the pivot keeps the camera out of walls: it pulls
 ##    in at once and eases back out (CAM_RETURN); enemies don't push it;
 ##  - shoulder swap slides x to the other side;
-##  - sniper scope: first person at the head, body hidden.
+##  - sniper scope: first person at the head, body hidden;
+##  - sight attachments: the sight view glides to the eyes, then the body
+##    hides and the first-person view model is shown (player.fp_sight_model).
 
 const Cfg := preload("res://tps/tps_config.gd")
 
@@ -97,7 +99,9 @@ func update(player: Node3D, delta: float) -> void:
 	cam.global_position = pos
 	cam.rotation = shake
 	if body:
-		body.set_body_visible(sight > 0.001 or pos.distance_to(real) > Cfg.CAM_MIN_DISTANCE)
+		# A sight attachment: the first-person view model takes over at the eyes.
+		body.set_body_visible((sight > 0.001 or pos.distance_to(real) > Cfg.CAM_MIN_DISTANCE)
+				and not player.fp_sight_model())
 
 
 ## The body's eyes (from its posed Head bone), or the Head node without a body.

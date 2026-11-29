@@ -285,7 +285,8 @@ func _test_aim_and_scope() -> void:
 	check(not body._head_gear[0].visible and not body._head_gear[1].visible and body._sight_arms.size() > 0 and body._sight_arms[0].visible
 			and body.skel.get_bone_pose_scale(body.skel.find_bone("Head")).x > 0.5,
 			"sight view: helmet and backpack hidden, high-detail arms on (head collapsed only in the rig's pass)")
-	check(hud.crosshair.visible, "crosshair stays while aiming in third person")
+	check(not hud.crosshair.visible and hud.aim_dot.visible,
+			"aiming in third person: the sights replace the crosshair (iron sights: the aim dot)")
 	await _shot("3_aim")
 	await _test_sight_view_all()
 	player.switch_to(_index_of("AK Rifle"))

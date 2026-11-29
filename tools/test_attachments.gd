@@ -370,6 +370,41 @@ func _reticle_angle(view: Node3D) -> float:
 	return rad_to_deg((r.global_position - cam.global_position).angle_to(-cam.global_basis.z))
 
 
+# Share of the screen width a reflex sight's rear frame takes (SIGHT_VIEW).
+func _frame_share(view: Node3D, id: String) -> float:
+	var node := view.find_child("Att_" + id, true, false) as Node3D
+	if node == null:
+		return 0.0
+	var v: Dictionary = Cfg.SIGHT_VIEW[id]
+	var cam: Camera3D = player.camera
+	var line: float = Cfg.SIGHT_LINE[id]
+	var a := cam.unproject_position(node.global_transform * Vector3(v.at, line, v.half))
+	var b := cam.unproject_position(node.global_transform * Vector3(v.at, line, -v.half))
+	return absf(a.x - b.x) / player.get_viewport().get_visible_rect().size.x
+
+
+func _lens_mat() -> ShaderMaterial:
+	return player.lens_view().lens.material_override
+
+
+# Share of the screen width the scope's lens takes (from the lens shader's radius).
+func _lens_share() -> float:
+	var size: Vector2 = player.get_viewport().get_visible_rect().size
+	return float(_lens_mat().get_shader_parameter("radius")) * 2.0 * size.y / size.x
+
+
+# The 3D scope view of attachment `id`: zoomed, the lens on (sized and on the
+# screen centre), its reticle, not the full-screen overlay.
+func _lens_ok(id: String, a: Dictionary) -> bool:
+	var lv: Node3D = player.lens_view()
+	var c: Vector2 = _lens_mat().get_shader_parameter("center")
+	return player.is_aiming() and not player.is_scoped() and not hud.scope_overlay.visible \
+			and lv.active and lv.lens.visible and absf(player.camera.fov - Cfg.zoom_fov(a.zoom)) < 0.3 \
+			and _lens_mat().get_shader_parameter("reticle") == lv.RETICLES[id] \
+			and c.distance_to(Vector2(0.5, 0.5)) < 0.02 and absf(_lens_share() - Cfg.SIGHT_VIEW[id].screen) < 0.02 \
+			and player.view_model.is_visible_in_tree()
+
+
 func _steady() -> void:
 	player._aim_breath_t = 0.0
 	player._sway = Vector2.ZERO
@@ -397,18 +432,21 @@ func _test_sights() -> void:
 			_put_player()
 			await _aim(true)
 			var a: Dictionary = Cfg.LIST[id]
+			check(not hud.crosshair.visible, "%s + %s: no crosshair while aiming" % [w.name, a.short])
 			if a.view == "reflex":
 				_steady()
 				var ang := _reticle_angle(player._views[i])
 				check(player.is_aiming() and not player.is_scoped() and ang < ALIGN_FP,
 						"%s + %s: the reticle is on the screen centre (%.3f deg)" % [w.name, a.short, ang])
+				var frame := _frame_share(player._views[i], id)
+				check(absf(frame - Cfg.SIGHT_VIEW[id].screen) < 0.01,
+						"%s + %s: its frame is %.0f%% of the screen width" % [w.name, a.short, frame * 100.0])
 				await _shot("fp_%s_%s" % [w.view_model, id])
 			else:
-				var mat := hud.scope_overlay.material as ShaderMaterial
-				check(player.is_scoped() and absf(player.camera.fov - Cfg.zoom_fov(a.zoom)) < 0.3
-						and hud.scope_overlay.visible and mat.get_shader_parameter("reticle") == hud.SCOPE_RETICLES[id]
-						and absf(mat.get_shader_parameter("radius") - a.lens) < 0.001,
-						"%s + %s: scope view, %.1f deg, its reticle" % [w.name, a.short, player.camera.fov])
+				_steady()
+				await frames(1)
+				check(_lens_ok(id, a), "%s + %s: 3D scope, %.1f deg, lens %.0f%% of the width on the centre, its reticle"
+						% [w.name, a.short, player.camera.fov, _lens_share() * 100.0])
 				await _shot("fp_%s_%s" % [w.view_model, id])
 			await _aim(false)
 		player.set_attachment(i, "sight", "")
@@ -422,7 +460,8 @@ func _test_sights() -> void:
 			and mat.get_shader_parameter("reticle") == 0 and player._views[sn].parts.scope.visible,
 			"Sniper without a sight: its own scope (%.1f deg)" % player.camera.fov)
 	await _aim(false)
-	# Third person: the body's gun lines its reflex sight up the same.
+	# Third person: aimed through a sight attachment, the body hides at the
+	# eyes and the first-person view model is the picture (same line-up).
 	settings.set_value("camera_mode", "tpp")
 	await frames(4)
 	for vm: String in ["ak", "rifle", "smg", "lmg", "pistol", "revolver", "shotgun"]:
@@ -437,20 +476,30 @@ func _test_sights() -> void:
 			await _aim(true)
 			var best := 99.0
 			for k in 8:   # it breathes: the best of a few frames
-				best = minf(best, _reticle_angle(player.tps_character().views()[i]))
+				best = minf(best, _reticle_angle(player._views[i]))
 				await frames(1)
-			check(best < ALIGN_TPP, "third person %s + %s: reticle on the centre (%.2f deg)" % [Weapons.LIST[i].name, id, best])
+			check(best < ALIGN_TPP and player.fp_sight_model() and not player.tps_character().is_body_visible()
+					and player.view_model.is_visible_in_tree() and not hud.crosshair.visible,
+					"third person %s + %s: sight view at the eyes, reticle on the centre (%.2f deg)" % [Weapons.LIST[i].name, id, best])
 			await _shot("tpp_%s_%s" % [vm, id])
 			await _aim(false)
+			check(player.tps_character().is_body_visible() and not player.view_model.is_visible_in_tree(),
+					"third person %s + %s: aimed out, the body is back" % [Weapons.LIST[i].name, id])
 		player.set_attachment(i, "sight", "")
-	# A scope in third person is the first-person scope view.
+	# A scope in third person: the same 3D scope view.
 	var ak := _index("ak")
 	player.switch_to(ak)
 	await seconds(0.6)
 	player.set_attachment(ak, "sight", "x4")
+	_put_player()
 	await _aim(true)
-	check(player.is_scoped() and not player.tps_character().is_body_visible(), "third person 4x: the scope view, body hidden")
+	_steady()
+	await frames(1)
+	check(_lens_ok("x4", Cfg.LIST.x4) and not player.tps_character().is_body_visible(),
+			"third person 4x: the 3D scope view, body hidden (lens %.0f%%)" % (_lens_share() * 100.0))
+	await _shot("tpp_ak_x4")
 	await _aim(false)
+	check(not player.lens_view().active, "aimed out: the lens is off")
 	player.set_attachment(ak, "sight", "")
 	settings.set_value("camera_mode", "fpp")
 	await frames(3)

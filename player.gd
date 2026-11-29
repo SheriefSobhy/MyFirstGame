@@ -25,6 +25,15 @@ extends CharacterBody3D
 ## head (shot_origin()), then a ray from the gun's muzzle to that hit point
 ## checks the gun has a clear line (_fire_ray). The sniper's scope is first
 ## person in both modes.
+##
+## Sight attachments (PUBG Mobile look, attachments_config.gd SIGHT_VIEW):
+## aimed, the gun comes so close that the sight is a set share of the screen
+## (_optic_distance) and ViewModel grows to life size (near plane). Reflex
+## sights are 1x; scopes zoom the whole view while the gun is drawn at
+## SIGHT_MODEL_FOV, and effects/lens_view.gd hides the gun inside the lens,
+## blurs / darkens outside it and draws the reticle. Third person uses the
+## first-person view model for them once the camera is nearly at the eyes
+## (fp_sight_model()), so both modes show the same picture.
 
 signal health_changed(health: int)
 ## reserve is -1 when the weapon has unlimited spare ammo.
@@ -64,6 +73,10 @@ const TpsCamera := preload("res://tps/tps_camera.gd")
 const TpsCfg := preload("res://tps/tps_config.gd")
 const Sounds := preload("res://effects/synth_sounds.gd")
 const AttCfg := preload("res://attachments_config.gd")
+const LensView := preload("res://effects/lens_view.gd")
+## Third person, aiming through a sight attachment: past this aim blend the
+## body hides and the first-person view model is the picture.
+const TPP_FP_SIGHT := 0.6
 
 const WALK_SPEED := 5.0
 const RUN_SPEED := 8.5
@@ -146,6 +159,7 @@ const ADS_MOVE_SCALE := 0.6     # walking speed while aiming
 const LOOK_SETTLE_WAIT := 0.25
 const LOOK_SETTLE_DEADZONE := 0.0004
 const ADS_SWAY := 0.3           # sway and bob left while aiming (1 = all)
+const SIGHT_KICK := 0.35       # share of the recoil's backward kick left through glass
 const ADS_SIGHT_DROP := 0.002   # iron sights sit this far (m, view space) below the screen centre
 
 const BULLET_HOLE_SCENE := preload("res://effects/bullet_hole.tscn")
@@ -249,6 +263,7 @@ var third_person := false
 var _tps: Node3D             # tps_character.gd, made the first time TPP is on
 var _tps_cam: RefCounted     # tps_camera.gd
 var _fp_flash_light := Vector2.ZERO  # first person's flash light: energy, range
+var _lens_view: Node3D       # effects/lens_view.gd: the scope attachments' view
 
 @onready var head: Node3D = $Head
 @onready var camera: Camera3D = $Head/Camera3D
@@ -294,6 +309,13 @@ func _ready() -> void:
 	_casings = Casings.new()
 	_casings.name = "Casings"
 	add_child(_casings)
+	_lens_view = LensView.new()
+	_lens_view.name = "LensView"
+	camera.add_child(_lens_view)
+	# The sights' size depends on the screen's shape.
+	get_viewport().size_changed.connect(func() -> void:
+		for i in _views.size():
+			_place_sights(i))
 	_show_weapon(start_weapon_index())
 	_build_throw_preview()
 	_add_key("crouch", KEY_C)
@@ -450,7 +472,39 @@ func _place_sights(i: int) -> void:
 	# The Gun node sits at WeaponSway's origin, so this is the sight in
 	# WeaponSway space; move WeaponSway so it ends up on the camera's axis.
 	var p: Vector3 = view.transform * sight
-	_ads_positions[i] = Vector3(-p.x, -p.y - drop, -w.ads_distance) + nudge
+	var dist := float(w.ads_distance)
+	if AttCfg.SIGHT_VIEW.has(attachment(i, "sight")):
+		dist = _optic_distance(i)   # (< 0: the grip is behind the eye, out of view)
+	_ads_positions[i] = Vector3(-p.x, -p.y - drop, -dist) + nudge
+
+
+# Eye -> grip distance (view space, m) that makes weapon `i`'s sight
+# attachment its SIGHT_VIEW share of the screen's width at the current screen
+# shape, drawn at SIGHT_MODEL_FOV (a sight far up the gun: negative).
+func _optic_distance(i: int) -> float:
+	var id := attachment(i, "sight")
+	var v: Dictionary = AttCfg.SIGHT_VIEW[id]
+	var size := get_viewport().get_visible_rect().size
+	var aspect := size.x / maxf(size.y, 1.0)
+	var th := tan(deg_to_rad(AttCfg.SIGHT_MODEL_FOV) * 0.5) * aspect
+	var plane := float(v.half) / (float(v.screen) * th)   # eye -> the frame / eyepiece
+	return plane - float(v.at) - float(_views[i].sight_point.x)
+
+
+## Aiming through a sight attachment (red dot, holo or a scope).
+func _optic_view() -> bool:
+	return _aiming and AttCfg.SIGHT_VIEW.has(attachment(weapon_index, "sight"))
+
+
+## Third person, aimed through a sight attachment: the first-person view
+## model is the picture (body hidden), as in first person.
+func fp_sight_model() -> bool:
+	return third_person and _optic_view() and _ads > TPP_FP_SIGHT
+
+
+## The scope attachments' view (effects/lens_view.gd), for tests.
+func lens_view() -> Node3D:
+	return _lens_view
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -508,6 +562,7 @@ func _process(delta: float) -> void:
 	_update_view_visibility()
 	if third_person:
 		_tps_cam.update(self, delta)
+	_update_lens()
 	_throw_cooldown -= delta
 	if _grenade_held:
 		_update_throw_preview()
@@ -752,11 +807,11 @@ func shoot() -> void:
 	# random spread. Pellets that hit the same enemy are added together so it
 	# takes one hit (one blood splash, one stagger) per shot.
 	var spread: float = w.spread + _spread
-	if _scoped and w.sight == "scope":
+	if (_scoped or (_aiming and optic().sight == "lens")) and w.sight == "scope":
 		spread = w.scoped_spread + _spread  # the Sniper (any of its scopes)
 	elif _aiming:
 		spread *= w.ads_spread  # sights, or a scope attachment on another gun
-	if third_person and not _scoped:
+	if third_person and not _scoped and not fp_sight_model():
 		spread *= float(w.get("tpp_spread", TpsCfg.SPREAD))
 	_spread = minf(_spread + w.spread_per_shot, w.max_spread)
 	Haptics.shot()
@@ -810,7 +865,7 @@ func shoot() -> void:
 ## player is hit (and the aim stays exactly on the crosshair).
 func shot_origin() -> Vector3:
 	var from := camera.global_position
-	if not third_person or _scoped:
+	if not third_person or _scoped or fp_sight_model():
 		return from
 	var fwd := -camera.global_basis.z
 	return from + fwd * maxf((head.global_position - from).dot(fwd), 0.0)
@@ -826,7 +881,7 @@ func _fire_ray(dir: Vector3, length: float) -> Dictionary:
 	var from := shot_origin()
 	var query := PhysicsRayQueryParameters3D.create(from, from + dir * length, SHOT_MASK, [get_rid()])
 	var hit := space.intersect_ray(query)
-	if third_person and not _scoped and _tps != null:
+	if third_person and not _scoped and not fp_sight_model() and _tps != null:
 		var end: Vector3 = hit.position if not hit.is_empty() else from + dir * length
 		var start := head.global_position
 		var m: Vector3 = _tps.muzzle().global_position
@@ -1081,8 +1136,12 @@ func _set_aiming(on: bool) -> void:
 		weapon_sway.visible = not scoped
 		scope_changed.emit(scoped)
 	_update_view_visibility()
-	var sight_name: String = ("scope:" + String(o.reticle)) if scope else String(o.sight)
-	aim_changed.emit(on, "tpp" if third_person and not scope else sight_name)
+	var sight_name: String = String(o.sight)
+	if scope:
+		sight_name = "scope:" + String(o.reticle)
+	elif o.sight == "lens":
+		sight_name = "lens:" + String(o.reticle)
+	aim_changed.emit(on, sight_name)
 
 
 ## Aiming down the sights (not the scope). First person: the view model's
@@ -1093,11 +1152,12 @@ func _sight_view() -> bool:
 	return _aiming and not _scoped
 
 
-## The first-person view model (gun + arms): first person only, not scoped.
+## The first-person view model (gun + arms): first person (and third
+## person's sight attachment view), not in the Sniper's own scope.
 func _update_view_visibility() -> void:
 	if _showing_all:
 		return
-	view_model.visible = not _scoped and not third_person
+	view_model.visible = not _scoped and (not third_person or fp_sight_model())
 	for k: String in _arms_sets:
 		_arms_sets[k].visible = k == _current_arms_name()
 
@@ -1109,6 +1169,27 @@ func _update_view_visibility() -> void:
 func sight_transform() -> Transform3D:
 	var view := _view()
 	return weapon_sway.transform * weapon_recoil.transform * gun_holder.transform * view.transform
+
+
+# Scope attachments, aimed in: the lens circle (the eyepiece on the screen)
+# and the view model drawn behind the lens (effects/lens_view.gd).
+func _update_lens() -> void:
+	if _showing_all:
+		return
+	var view := _view()
+	var o := optic()
+	var on: bool = _aiming and o.sight == "lens" and view.eyepiece != null and _ads > 0.5 \
+			and view_model.is_visible_in_tree()
+	_lens_view.set_active(on, view_model, String(o.reticle))
+	if not on:
+		return
+	_lens_view.set_blur(Settings.effective_quality() == Settings.Quality.HIGH)
+	var eye: Vector3 = view.eyepiece.global_position
+	var half: float = float(AttCfg.SIGHT_VIEW[o.reticle].half) * view_model.scale.x
+	var size := get_viewport().get_visible_rect().size
+	var c := camera.unproject_position(eye)
+	var e := camera.unproject_position(eye + camera.global_basis.x * half)
+	_lens_view.update(c / size, c.distance_to(e) / size.y, smoothstep(0.5, 0.95, _ads), camera.near * 1.08)
 
 
 func _current_arms_name() -> String:
@@ -1375,6 +1456,7 @@ func set_attachment(index: int, slot: String, id: String) -> void:
 	var was_aiming := _aiming and index == weapon_index
 	if was_aiming:
 		_set_aiming(false)  # aims again next frame through the new sight
+	_lens_view.set_active(false, view_model)   # the gun's own materials back before it changes
 	if index == weapon_index:
 		_cancel_reload()
 	if id == "":
@@ -1434,8 +1516,10 @@ func gunshot_noise() -> float:
 
 
 ## How weapon `index` (default: the one in hand) aims: {sight: "iron" /
-## "red_dot" / "holo" / "scope", ads_fov, zoom_fov (scopes), reticle and
-## lens (the full-screen scope's)}. A sight attachment replaces the gun's own.
+## "red_dot" / "holo" (reflex) / "lens" (a scope attachment: 3D model, the
+## view zoomed to ads_fov) / "scope" (the Sniper's own full-screen scope,
+## zoom_fov), ads_fov, zoom_fov, reticle}. A sight attachment replaces the
+## gun's own; reflex attachments are 1x (SIGHT_MODEL_FOV).
 func optic(index := -1) -> Dictionary:
 	if index < 0:
 		index = weapon_index
@@ -1444,12 +1528,10 @@ func optic(index := -1) -> Dictionary:
 	if id != "":
 		var a: Dictionary = AttCfg.LIST[id]
 		if a.view == "scope":
-			return {"sight": "scope", "ads_fov": 0.0, "zoom_fov": AttCfg.zoom_fov(a.zoom),
-					"reticle": id, "lens": a.lens}
-		return {"sight": "holo" if id == "holo" else "red_dot", "ads_fov": w.ads_fov, "zoom_fov": 0.0,
-				"reticle": a.reticle, "lens": 0.0}
-	return {"sight": w.sight, "ads_fov": w.ads_fov, "zoom_fov": w.zoom_fov, "reticle": "sniper",
-			"lens": 0.46}
+			return {"sight": "lens", "ads_fov": AttCfg.zoom_fov(a.zoom), "zoom_fov": 0.0, "reticle": id}
+		return {"sight": "holo" if id == "holo" else "red_dot", "ads_fov": AttCfg.SIGHT_MODEL_FOV,
+				"zoom_fov": 0.0, "reticle": a.reticle}
+	return {"sight": w.sight, "ads_fov": w.ads_fov, "zoom_fov": w.zoom_fov, "reticle": "sniper"}
 
 
 ## Adds grenades up to MAX_GRENADES. Returns how many were added.
@@ -1531,6 +1613,15 @@ func show_all_view_models(on: bool) -> void:
 	for a: Node3D in _arms_sets.values():
 		a.visible = on or a == current
 	_casings.warm(on, camera.global_position - camera.global_basis.z * 0.5)
+	# The scope view's shaders and the guns' see-through copies compile now
+	# too (only when a gun has a scope attachment: first aim, no hitch).
+	var any_scope := _attach.any(func(a: Dictionary) -> bool:
+		return AttCfg.LIST.get(a.get("sight", ""), {}).get("view", "") == "scope")
+	_lens_view.set_active(false, view_model)
+	if on and any_scope:
+		_lens_view.set_blur(Settings.effective_quality() == Settings.Quality.HIGH)
+		_lens_view.update(Vector2(0.5, 0.5), 0.02, 0.02, camera.near * 1.08)
+		_lens_view.set_active(true, view_model, "x4")
 	# Third person: the first-person guns are compiled too (a switch to
 	# first person mid-match), and every body gun.
 	view_model.visible = on or (not third_person and not _scoped)
@@ -1829,6 +1920,12 @@ func _update_feel(delta: float) -> void:
 	var steady := lerpf(1.0, ADS_SWAY * sway_k, _ads)
 	var hip: Vector3 = w.hip
 	var bob_amount := _bob_blend * steady * (1.0 + sprint)
+	# A sight with glass: aimed in, the gun is locked to the camera (no sway,
+	# bob, breathing or recoil turn), so the sight and its reticle stay together
+	# on the screen centre. Recoil only slides it back along the sight line (and
+	# kicks the whole view: _update_climb, shake).
+	var lock: float = _ads if _view().sight_window else 0.0
+	var free := 1.0 - lock
 	weapon_sway.position = hip.lerp(_ads_positions[weapon_index], _ads) \
 			+ Vector3(-_sway.x * SWAY_AMOUNT, _sway.y * SWAY_AMOUNT, 0.0) * steady \
 			+ Vector3(cos(_bob_time) * GUN_BOB.x, -absf(sin(_bob_time)) * GUN_BOB.y, 0.0) * bob_amount \
@@ -1849,6 +1946,9 @@ func _update_feel(delta: float) -> void:
 				sin(t * 0.5) * BREATH_TURN.z) * (idle * PI / 180.0)
 		weapon_sway.rotation.z += cos(_bob_time) * deg_to_rad(WALK_ROLL) * breath * bob_amount * lerpf(1.0, 0.3, _ads)
 
+	weapon_sway.position = weapon_sway.position.lerp(_ads_positions[weapon_index], lock)
+	weapon_sway.rotation *= free
+
 	# Recoil: the gun kicks back and up about the grip, then settles.
 	if w.get("recoil_spring", false):
 		# Damped spring: snaps back in ~0.12 s with a small overshoot.
@@ -1865,13 +1965,22 @@ func _update_feel(delta: float) -> void:
 	weapon_recoil.rotation = Vector3(_recoil * pitch * lerpf(1.0, 0.5, _ads),
 			_recoil * _recoil_side * pitch * 0.12, -_recoil * _recoil_side * pitch * 0.2) \
 			if w.get("recoil_spring", false) else Vector3(_recoil * pitch * lerpf(1.0, 0.5, _ads), 0.0, 0.0)
+	weapon_recoil.rotation *= free
+	weapon_recoil.position *= Vector3(free, free, lerpf(1.0, SIGHT_KICK, lock))
 
-	# The view model's own scale and FOV (see the top of this file).
+	# The view model's own scale and FOV (see the top of this file). A sight
+	# attachment: life size while aimed (it is close to the eye: the near
+	# plane), drawn at SIGHT_MODEL_FOV however far a scope zooms the view.
 	var vs := view_scale_of(w)
 	var k := 1.0
-	if w.has("view_fov"):
-		var vfov: float = lerpf(w.view_fov, w.get("ads_view_fov", w.view_fov), _ads)
+	var optic_on := AttCfg.SIGHT_VIEW.has(attachment(weapon_index, "sight"))
+	if w.has("view_fov") or optic_on:
+		var hip_fov: float = w.get("view_fov", camera.fov)
+		var aim_fov: float = AttCfg.SIGHT_MODEL_FOV if optic_on else w.get("ads_view_fov", hip_fov)
+		var vfov: float = lerpf(hip_fov, aim_fov, _ads)
 		k = tan(deg_to_rad(camera.fov) * 0.5) / tan(deg_to_rad(vfov) * 0.5)
+	if optic_on:
+		vs = lerpf(vs, 1.0, _ads)
 	view_model.scale = Vector3(vs * k, vs * k, vs)
 
 	# Camera shake: small random rotations that fade out quickly.

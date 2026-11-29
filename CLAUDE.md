@@ -141,12 +141,25 @@ levels, what fits which gun, mount points per gun, drop chances).
 - Effects: `player.att_mult(index, key)` (kick, drift, ads_time, sway, mag,
   reload, hear), `att_volume_db()`, `att_flash()`, `gunshot_noise()` (soldiers'
   `hear_gunshot(pos, loud)`), `optic()` (sight type, zoom, reticle).
-- Sights: Red Dot / Holo are reflex (look through the glass at a reticle quad
-  on its sight line; `weapon_view.gd` `sight_point` / `sight_window`, no
-  `ads_drop` / `ads_offset`); 2x / 4x / 8x use the full-screen scope view like
-  the Sniper's (`effects/scope_overlay.gdshader` `reticle`, `radius`; the aim
-  signal sends `"scope:<id>"`). A mounted scope hides the Sniper's own (its
-  `scope` part, `build_guns.py`). Third person uses the same views.
+- Sights (PUBG Mobile look): every optic is a 3D model close to the eye,
+  sized on screen by `SIGHT_VIEW` (share of the screen width at the current
+  aspect: `player._optic_distance`, the grip may end up behind the eye);
+  ViewModel goes to life size while aimed (near plane). Red Dot / Holo are
+  1x reflex (reticle quad on the sight line, `sight_point` / `sight_window`;
+  every glass sight locks the gun to the camera once aimed in). 2x / 4x / 8x ("lens", aim signal
+  `"lens:<id>"`): the whole view zooms, the model is drawn at
+  `SIGHT_MODEL_FOV` (ViewModel x/y scale), and `effects/lens_view.gd` adds two
+  near-plane quads in the transparent pass: outside the lens blur (High,
+  `lens_outside.gdshader`, one screen copy) or vignette (Low/Medium); the lens
+  (`lens_view.gdshader`) writes depth inside the eyepiece circle (the view
+  model's materials are swapped for transparent-pass copies at priority 101,
+  so nothing of the gun shows in the lens), darkens its edge and draws the
+  reticle on the screen centre. No second camera. Only the Sniper's own scope
+  keeps the full-screen overlay (`scope_overlay.gdshader`). A mounted scope
+  hides the Sniper's own (its `scope` part). Third person: past
+  `TPP_FP_SIGHT` aim blend the body hides and the first-person view model is
+  the picture (`player.fp_sight_model()`). No crosshair while aiming (both
+  modes). Pictures: `tools/optic_shots.gd -- --shots <dir>` (window).
 - Models: `tools/blender/build_attachments.bat` -> `assets/models/attachments/
   attachments.glb`; `attachment_visuals.gd` mounts them (`Att_*` nodes; the
   Pistol's sight rides its slide, the LMG's its cover; Extended Mag stretches

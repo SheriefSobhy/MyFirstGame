@@ -28,9 +28,9 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 OUT = os.path.join(ROOT, "assets", "models", "attachments", "attachments.glb")
 
 MATS = {
-    "anodized": ((0.032, 0.034, 0.038), 0.55, 0.4),
-    "polymer": ((0.05, 0.05, 0.052), 0.0, 0.72),
-    "rubber": ((0.025, 0.025, 0.025), 0.0, 0.92),
+    "anodized": ((0.05, 0.053, 0.058), 0.25, 0.5),
+    "polymer": ((0.07, 0.07, 0.073), 0.0, 0.65),
+    "rubber": ((0.026, 0.026, 0.027), 0.0, 0.9),
     "lens": ((0.04, 0.09, 0.16), 0.85, 0.06),
     "accent": ((0.85, 0.32, 0.06), 0.0, 0.6),
     "glass": ((0.6, 0.85, 1.0), 0.0, 0.05),
@@ -162,72 +162,193 @@ def rail_clamp(length, top, width=0.024):
     ]
 
 
-# --- Sights (sight line heights: attachments_config.gd SIGHT_LINE) ------------------
+# --- Sights (sight line heights: attachments_config.gd SIGHT_LINE; the rear
+# frame / eyepiece sizes the aimed view is laid out from: SIGHT_VIEW) ---------------
+# Seen from the eye while aiming (PUBG Mobile look): the reflex sights' rear
+# frame and the scopes' eyepiece are what the game sizes on the screen. The
+# scopes are hollow (lathe profiles), so nothing closes the line of sight.
+
+def rrect(hw, hh, r, n=5):
+    """A rounded rectangle round the origin, [(y, z), ...] (hw = hh = r: a circle)."""
+    pts = []
+    for cy, cz, a0 in [(hw - r, hh - r, 0.0), (-hw + r, hh - r, 90.0), (-hw + r, -hh + r, 180.0), (hw - r, -hh + r, 270.0)]:
+        for i in range(n + 1):
+            a = math.radians(a0 + 90.0 * i / n)
+            pts.append((cy + r * math.cos(a), cz + r * math.sin(a)))
+    return pts
+
+
+def _mesh_object(bm, name, mat, bevel=0.0):
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new(name, me)
+    bpy.context.collection.objects.link(o)
+    return _finish(o, mat, bevel)
+
+
+def frame(outer, inner, x0, x1, z, mat="anodized", n=5, inner_front=None):
+    """A ring round the sight line from x0 to x1 (outer / inner: (half-width,
+    half-height, corner radius); inner_front: a wider front opening, so its
+    inside isn't a tunnel seen from the eye): a reflex sight's window frame."""
+    bm = bmesh.new()
+    o, i = rrect(*outer, n), rrect(*inner, n)
+    i_f = rrect(*inner_front, n) if inner_front else i
+    loop = lambda pts, x: [bm.verts.new((x, y, z + dz)) for y, dz in pts]
+    o0, o1, i0, i1 = loop(o, x0), loop(o, x1), loop(i, x0), loop(i_f, x1)
+    m = len(o)
+    for k in range(m):
+        j = (k + 1) % m
+        bm.faces.new([o0[k], o0[j], o1[j], o1[k]])
+        bm.faces.new([i0[k], i1[k], i1[j], i0[j]])
+        bm.faces.new([o0[k], i0[k], i0[j], o0[j]])
+        bm.faces.new([o1[k], o1[j], i1[j], i1[k]])
+    return _mesh_object(bm, "frame", mat)
+
+
+def plate(pts, x, z, mat="glass"):
+    """A flat polygon [(y, z), ...] across the sight line at x (glass)."""
+    bm = bmesh.new()
+    bm.faces.new([bm.verts.new((x, y, z + dz)) for y, dz in pts])
+    return _mesh_object(bm, "plate", mat)
+
+
+def lathe(poly, z, mat="anodized", segs=36):
+    """A closed (x, r) profile spun round the sight line (along X, at height z):
+    hollow scope bodies, eyecups."""
+    bm = bmesh.new()
+    rings = []
+    for s in range(segs):
+        a = 2.0 * math.pi * s / segs
+        rings.append([bm.verts.new((x, r * math.cos(a), z + r * math.sin(a))) for x, r in poly])
+    n = len(poly)
+    for s in range(segs):
+        t = (s + 1) % segs
+        for k in range(n):
+            j = (k + 1) % n
+            bm.faces.new([rings[s][k], rings[s][j], rings[t][j], rings[t][k]])
+    return _mesh_object(bm, "lathe", mat)
+
+
+def flip_cap(x, z, r, angle, mat="polymer"):
+    """A flip-up lens cover hinged at the top of the rim at x, opened by `angle`
+    (rad, about +Y: negative = it swings up and forward)."""
+    import mathutils
+    o = cone(r, r, x - 0.0015, 0.003, z=z, mat=mat, verts=24)
+    tab = box((0.003, 0.008, 0.006), (x, 0.0, z - r - 0.002), mat=mat, bevel=0.0)
+    cap = join([o, tab], "cap")
+    bpy.ops.object.select_all(action="DESELECT")
+    cap.select_set(True)
+    bpy.context.view_layer.objects.active = cap
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    rot =mathutils.Matrix.Translation((x, 0.0, z + r)) @ mathutils.Matrix.Rotation(angle, 4, "Y") \
+        @ mathutils.Matrix.Translation((-x, 0.0, -z - r))
+    cap.data.transform(rot)
+    hinge = cone(0.0025, 0.0025, x, 0.012, z=z + r + 0.0008, verts=10, axis="y")
+    return [cap, hinge]
+
 
 def red_dot():
-    z = 0.024
-    o = rail_clamp(0.03, 0.01)
-    o.append(box((0.024, 0.016, 0.006), (0.0, 0.0, 0.012)))
-    o.append(tube(0.0135, -0.016, 0.03, 0.0028, z))
-    o.append(cone(0.0055, 0.0055, 0.0, 0.008, y=-0.0155, z=z, verts=14, axis="y"))   # windage turret (right)
-    o.append(cone(0.006, 0.006, -0.004, 0.006, z=z + 0.0175, verts=14, axis="z"))  # elevation turret
+    """Small reflex sight: a thin rounded frame on a low mount."""
+    z = 0.026
+    o = rail_clamp(0.03, 0.008, 0.022)
+    o.append(box((0.026, 0.02, 0.006), (0.003, 0.0, 0.011)))                     # riser block
+    o.append(frame((0.0155, 0.0135, 0.0065), (0.0137, 0.0117, 0.0048), -0.006, 0.010, z))
+    o.append(box((0.012, 0.004, 0.008), (0.002, -0.0145, 0.016)))                # turret housing (right)
+    o.append(cone(0.0035, 0.0035, 0.002, 0.004, y=-0.0175, z=0.016, verts=14, axis="y"))
+    o.append(cone(0.0045, 0.0045, 0.0, 0.004, y=0.0125, z=0.011, verts=14, axis="y", mat="polymer"))  # battery cap
     body = join(o, "red_dot")
-    glass = disc(0.0108, 0.011, z, "glass")
+    glass = plate(rrect(0.0137, 0.0117, 0.0048), 0.006, z)
     glass.name = "red_dot_glass"
     return body, glass
 
 
 def holo():
-    z = 0.027
-    o = rail_clamp(0.06, 0.008, 0.028)
-    o.append(box((0.07, 0.03, 0.012), (-0.004, 0.0, 0.012)))            # battery body
-    o.append(box((0.008, 0.004, 0.032), (0.004, -0.0165, 0.032)))         # hood: right post
-    o.append(box((0.008, 0.004, 0.032), (0.004, 0.0165, 0.032)))          # left post
-    o.append(box((0.05, 0.004, 0.004), (0.0, -0.0165, 0.046)))            # side rails of the hood
-    o.append(box((0.05, 0.004, 0.004), (0.0, 0.0165, 0.046)))
-    o.append(box((0.008, 0.037, 0.005), (0.004, 0.0, 0.0475)))            # top bar
-    o.append(box((0.008, 0.037, 0.005), (-0.02, 0.0, 0.0475)))            # rear top bar
-    o.append(box((0.008, 0.004, 0.032), (-0.02, -0.0165, 0.032)))
-    o.append(box((0.008, 0.004, 0.032), (-0.02, 0.0165, 0.032)))
-    o.append(box((0.006, 0.012, 0.005), (-0.036, 0.0, 0.016), mat="rubber"))  # buttons
+    """EOTech-style holographic sight: a big boxy hood over a battery body with
+    its buttons at the back."""
+    z = 0.03
+    o = rail_clamp(0.05, 0.006, 0.024)
+    o.append(box((0.05, 0.027, 0.011), (0.003, 0.0, 0.0115), bevel=0.002))      # body
+    # The hood: thick sides, its window flaring a little towards the front.
+    o.append(frame((0.0173, 0.0148, 0.0035), (0.0125, 0.0105, 0.002), -0.012, 0.006, z,
+                   inner_front=(0.0148, 0.0122, 0.0025)))
+    o.append(frame((0.0168, 0.0143, 0.003), (0.0158, 0.0128, 0.0025), 0.006, 0.022, z))  # front of the hood
+    for y in (-0.0075, 0.0075):
+        o.append(box((0.007, 0.009, 0.003), (-0.016, y, 0.0185), mat="rubber", bevel=0.001))  # buttons
+    o.append(box((0.01, 0.006, 0.006), (0.012, -0.0165, 0.012), bevel=0.001))   # side knob
     body = join(o, "holo")
-    glass = quad(0.029, 0.03, 0.004, z + 0.002, "glass")
+    glass = plate(rrect(0.0148, 0.0122, 0.0025), 0.005, z)
     glass.name = "holo_glass"
     return body, glass
 
 
-def scope(name, line, length, tube_r, eye_r, obj_r, bell, rings, turrets=True, acog=False):
-    """A magnified optic on a mount: tube, eyepiece (rear) and objective bell (front)."""
+def rings_on(xs, tube_r, line):
     o = []
-    if acog:
-        # One-piece housing (ACOG-like) on a low mount.
-        o += rail_clamp(0.06, 0.012, 0.026)
-        o.append(box((0.07, 0.024, line - 0.012), (0.0, 0.0, 0.012 + (line - 0.012) / 2.0 - 0.004)))
-        o.append(cone(eye_r, tube_r, -length / 2.0, 0.035, z=line))
-        o.append(cone(tube_r, tube_r, -length / 2.0 + 0.035, length - 0.035 - bell, z=line))
-        o.append(cone(tube_r, obj_r, length / 2.0 - bell, bell * 0.5, z=line))
-        o.append(cone(obj_r, obj_r, length / 2.0 - bell * 0.5, bell * 0.5, z=line))
-        o.append(box((0.05, 0.008, 0.008), (0.01, 0.0, line + tube_r + 0.003), mat="accent", bevel=0.001))
-    else:
-        for rx in rings:
-            o.append(box((0.016, 0.024, line), (rx, 0.0, line / 2.0)))       # ring base
-            o.append(tube(tube_r + 0.004, rx - 0.008, 0.016, 0.004, line, verts=20))  # the ring
-        o.append(box((abs(rings[-1] - rings[0]) + 0.03, 0.022, 0.008), ((rings[0] + rings[-1]) / 2.0, 0.0, 0.004)))
-        eye_len = 0.045 if length > 0.15 else 0.025
-        o.append(cone(eye_r, eye_r, -length / 2.0, eye_len * 0.6, z=line))
-        o.append(cone(eye_r, tube_r, -length / 2.0 + eye_len * 0.6, eye_len * 0.4, z=line))
-        o.append(cone(tube_r, tube_r, -length / 2.0 + eye_len, length - eye_len - bell, z=line))
-        o.append(cone(tube_r, obj_r, length / 2.0 - bell, bell * 0.45, z=line))
-        o.append(cone(obj_r, obj_r, length / 2.0 - bell * 0.55, bell * 0.55, z=line))
-        if turrets:
-            mid = (rings[0] + rings[-1]) / 2.0
-            o.append(cone(0.0085, 0.0085, mid, 0.012, z=line + tube_r + 0.012, axis="z", verts=16))
-            o.append(cone(0.0085, 0.0085, mid, 0.012, y=-tube_r - 0.006, z=line, verts=16, axis="y"))
-    body = join(o, name)
-    lens_back = disc(eye_r * 0.82, -length / 2.0 - 0.0005, line, "lens")
-    lens_front = disc(obj_r * 0.86, length / 2.0 + 0.0005, line, "lens")
-    lenses = join([lens_back, lens_front], name + "_lens")
-    return body, lenses
+    for rx in xs:
+        o.append(box((0.014, 0.024, line - tube_r + 0.002), (rx, 0.0, (line - tube_r + 0.002) / 2.0)))  # ring base
+        o.append(tube(tube_r + 0.004, rx - 0.007, 0.014, 0.004, line, verts=24))  # the ring
+    o.append(box((abs(xs[-1] - xs[0]) + 0.028, 0.022, 0.008), ((xs[0] + xs[-1]) / 2.0, 0.0, 0.004)))
+    return o
+
+
+def x2():
+    """2x: a short tube with flip-up lens covers."""
+    z = 0.034
+    o = [lathe([(-0.047, 0.0155), (-0.047, 0.0185), (-0.027, 0.0185), (-0.022, 0.0142), (0.025, 0.0142),
+                (0.032, 0.0185), (0.05, 0.0185), (0.05, 0.0165), (0.034, 0.0165), (0.027, 0.0122),
+                (-0.024, 0.0122), (-0.029, 0.0155)], z)]
+    o.append(lathe([(-0.047, 0.0157), (-0.05, 0.0172), (-0.05, 0.019), (-0.0485, 0.0198), (-0.045, 0.0198),
+                    (-0.045, 0.0157)], z, mat="rubber"))
+    o += rings_on([-0.014, 0.016], 0.0142, z)
+    o += flip_cap(-0.051, z, 0.0195, -math.radians(115))
+    o += flip_cap(0.051, z, 0.0185, -math.radians(105))
+    body = join(o, "x2")
+    glass = plate(rrect(0.0165, 0.0165, 0.0165, 6), 0.048, z)
+    glass.name = "x2_glass"
+    return body, glass
+
+
+def x4():
+    """4x (ACOG-like): a big eyepiece bell and housing, low mount."""
+    z = 0.036
+    o = rail_clamp(0.06, 0.012, 0.026)
+    o.append(lathe([(-0.062, 0.0196), (-0.062, 0.031), (-0.058, 0.033), (-0.044, 0.033), (-0.036, 0.024),
+                    (-0.03, 0.0185), (0.045, 0.0185), (0.052, 0.025), (0.072, 0.025), (0.072, 0.022),
+                    (0.05, 0.022), (0.044, 0.0155), (-0.028, 0.0155), (-0.04, 0.0196)], z))
+    # Eyecup: its rear face slopes, with a rib, so it catches the light.
+    o.append(lathe([(-0.061, 0.0198), (-0.066, 0.0235), (-0.066, 0.0262), (-0.0648, 0.0272), (-0.066, 0.0285),
+                    (-0.066, 0.031), (-0.0642, 0.0328), (-0.06, 0.0328), (-0.058, 0.0198)], z, mat="rubber"))
+    o.append(box((0.1, 0.012, 0.016), (-0.008, 0.0, z + 0.04), bevel=0.003))         # top fin (backup sight)
+    o.append(box((0.07, 0.004, 0.004), (-0.004, 0.0, z + 0.0495), mat="accent", bevel=0.001))
+    o.append(box((0.07, 0.042, 0.026), (0.008, 0.0, z - 0.008), bevel=0.004))      # housing
+    o.append(box((0.05, 0.03, 0.012), (0.008, 0.0, 0.016), bevel=0.002))           # neck to the mount
+    o.append(box((0.05, 0.008, 0.005), (0.008, 0.0, z + 0.0075), mat="accent", bevel=0.001))  # fibre optic
+    o.append(cone(0.007, 0.007, 0.01, 0.01, y=-0.024, z=z - 0.004, verts=16, axis="y"))       # windage cap
+    o.append(cone(0.007, 0.007, 0.01, 0.01, z=z + 0.016, verts=16, axis="z"))                 # elevation cap
+    body = join(o, "x4")
+    glass = plate(rrect(0.022, 0.022, 0.022, 6), 0.07, z)
+    glass.name = "x4_glass"
+    return body, glass
+
+
+def x8():
+    """8x (Sniper only): a long tube, big eyepiece and objective, turrets."""
+    z = 0.044
+    o = [lathe([(-0.15, 0.0211), (-0.15, 0.0275), (-0.142, 0.0285), (-0.11, 0.0285), (-0.098, 0.016),
+                (0.06, 0.016), (0.09, 0.0265), (0.15, 0.0265), (0.15, 0.0235), (0.09, 0.0235), (0.06, 0.013),
+                (-0.096, 0.013), (-0.11, 0.0211)], z)]
+    o.append(lathe([(-0.149, 0.0212), (-0.154, 0.0245), (-0.154, 0.0272), (-0.1525, 0.029), (-0.149, 0.029),
+                    (-0.147, 0.0212)], z, mat="rubber"))
+    o += rings_on([-0.06, 0.035], 0.016, z)
+    o.append(cone(0.0095, 0.0095, -0.012, 0.014, z=z + 0.016 + 0.014, axis="z", verts=20))   # elevation turret
+    o.append(cone(0.0095, 0.0095, -0.012, 0.014, y=-0.016 - 0.007, z=z, verts=20, axis="y"))  # windage
+    o.append(cone(0.007, 0.007, -0.012, 0.01, y=0.016 + 0.005, z=z, verts=20, axis="y"))       # parallax
+    body = join(o, "x8")
+    glass = plate(rrect(0.0235, 0.0235, 0.0235, 6), 0.148, z)
+    glass.name = "x8_glass"
+    return body, glass
 
 
 # --- Muzzle, grips, stock, magazine ------------------------------------------------
@@ -286,9 +407,9 @@ def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     red_dot()
     holo()
-    scope("x2", 0.032, 0.09, 0.0125, 0.0155, 0.0155, 0.02, [-0.018, 0.018], turrets=False)
-    scope("x4", 0.034, 0.13, 0.014, 0.0165, 0.021, 0.04, [], acog=True)
-    scope("x8", 0.042, 0.28, 0.0127, 0.019, 0.025, 0.07, [-0.045, 0.04])
+    x2()
+    x4()
+    x8()
     suppressor()
     compensator()
     vgrip()

@@ -19,8 +19,9 @@ const CombatFeedback := preload("res://combat_feedback.gd")
 const WeaponPanel := preload("res://ui/weapon_panel.gd")
 const AttachmentPanel := preload("res://ui/attachment_panel.gd")
 const AttCfg := preload("res://attachments_config.gd")
-## Scope overlay reticles (effects/scope_overlay.gdshader `reticle`).
-const SCOPE_RETICLES := {"sniper": 0, "x2": 1, "x4": 2, "x8": 3}
+## Scope overlay reticles (effects/scope_overlay.gdshader `reticle`): only
+## the Sniper's own scope is full-screen now.
+const SCOPE_RETICLES := {"sniper": 0}
 ## The crosshair: four thin ticks round an open centre (px at 720p).
 const CROSS_GAP := 4.0
 const CROSS_LENGTH := 7.0
@@ -718,10 +719,11 @@ func set_scoped(scoped: bool) -> void:
 	_update_crosshair()
 
 
-## Aiming with any weapon: the sights (or the scope) replace the crosshair.
-## Iron sights also get a small dot, so the exact aim point stays clear.
-## sight "tpp" (third person, over the shoulder): the crosshair stays;
-## "scope:<reticle>": the scope overlay draws that optic's lens and reticle.
+## Aiming with any weapon (first or third person): the sights replace the
+## crosshair (PUBG). Iron sights also get a small dot, so the exact aim point
+## stays clear. "scope:sniper" is the Sniper's own full-screen scope; the
+## scope attachments ("lens:<id>") are 3D models with their reticle drawn in
+## the lens (player.gd, effects/lens_view.gdshader).
 func set_aiming(aiming: bool, sight := "iron") -> void:
 	_aiming = aiming
 	_sight = sight
@@ -730,16 +732,15 @@ func set_aiming(aiming: bool, sight := "iron") -> void:
 	_update_crosshair()
 
 
-## The scope overlay's reticle: "sniper" (the Sniper's own scope) or a scope
-## attachment ("x2", "x4", "x8"; lens size from attachments_config.gd).
+## The full-screen scope overlay's reticle (the Sniper's own scope).
 func set_scope_reticle(kind: String) -> void:
 	var mat := scope_overlay.material as ShaderMaterial
 	mat.set_shader_parameter("reticle", SCOPE_RETICLES.get(kind, 0))
-	mat.set_shader_parameter("radius", float(AttCfg.LIST[kind].lens) if AttCfg.LIST.has(kind) else 0.46)
+	mat.set_shader_parameter("radius", 0.46)
 
 
 func _update_crosshair() -> void:
-	crosshair.visible = (not _aiming or _sight == "tpp") and not scope_overlay.visible and not is_game_over
+	crosshair.visible = not _aiming and not scope_overlay.visible and not is_game_over
 	aim_dot.visible = _aiming and _sight == "iron" and not is_game_over
 
 

@@ -84,6 +84,8 @@ var attachments := {}
 ## (red dot / holographic), not over iron sights.
 var sight_point := Vector3.ZERO
 var sight_window := false
+## A scope attachment's eyepiece centre (the lens circle of the scope view), or null.
+var eyepiece: Node3D
 ## The muzzle with a muzzle device on (gun space): the flash goes there.
 var muzzle_point := Vector3.ZERO
 
@@ -161,6 +163,7 @@ func apply_attachments(equipped: Dictionary) -> void:
 	attachments = equipped.duplicate()
 	var info := Visuals.mount(model, stats, attachments, tip, parts)
 	_hidden = info.hidden
+	eyepiece = info.eyepiece
 	muzzle_point = tip + Vector3(info.muzzle_ext, 0.0, 0.0)
 	sight_point = _iron_sight
 	sight_window = false
