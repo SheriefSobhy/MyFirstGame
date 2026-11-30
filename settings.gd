@@ -35,7 +35,9 @@ var look_sensitivity := 1.0  # multiplier on mouse and touch look speed
 var quality: int = Quality.AUTO
 ## What Auto picked last (-1 = not measured yet: the next match measures).
 var auto_quality := -1
-var fps_cap := 60
+var fps_cap := 30
+## The 3D render scale follows the GPU load (dynamic_resolution.gd).
+var dynamic_resolution := true
 var damage_numbers := true   # floating damage numbers on hits
 var haptics := true          # phone vibration on shots, kills, explosions and damage
 var aim_assist := true       # touch only: slower look over enemies, pull when aiming
@@ -188,6 +190,7 @@ func save_settings() -> void:
 	cfg.set_value("graphics", "quality", quality)
 	cfg.set_value("graphics", "auto_quality", auto_quality)
 	cfg.set_value("graphics", "fps_cap", fps_cap)
+	cfg.set_value("graphics", "dynamic_resolution", dynamic_resolution)
 	cfg.set_value("graphics", "animations", animations)
 	cfg.set_value("gameplay", "damage_numbers", damage_numbers)
 	cfg.set_value("gameplay", "haptics", haptics)
@@ -281,7 +284,8 @@ func _load() -> void:
 		auto_quality = clampi(cfg.get_value("graphics", "auto_quality", auto_quality), -1, Quality.HIGH)
 		fps_cap = int(cfg.get_value("graphics", "fps_cap", fps_cap))
 		if not fps_cap in FPS_CAPS:
-			fps_cap = 60
+			fps_cap = 30
+		dynamic_resolution = bool(cfg.get_value("graphics", "dynamic_resolution", dynamic_resolution))
 		animations = "classic" if str(cfg.get_value("graphics", "animations", "new")) == "classic" else "new"
 		damage_numbers = bool(cfg.get_value("gameplay", "damage_numbers", damage_numbers))
 		haptics = bool(cfg.get_value("gameplay", "haptics", haptics))

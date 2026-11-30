@@ -95,10 +95,18 @@ func _build_extra_rows() -> void:
 		b.toggle_mode = true
 		b.button_group = group
 		b.custom_minimum_size = Vector2(130, 60)
-		b.tooltip_text = "Saves battery" if cap == 30 else "Smoother"
+		b.tooltip_text = "Steadier, cooler, saves battery (default)" if cap == 30 else "Smoother on fast phones"
 		b.pressed.connect(func() -> void: Settings.set_value("fps_cap", cap))
 		fps_row.add_child(b)
 		fps_buttons.append(b)
+	var dyn := CheckButton.new()
+	dyn.name = "DynamicRes"
+	dyn.text = "Dynamic Res"
+	dyn.custom_minimum_size = Vector2(0, 56)
+	dyn.add_theme_font_size_override("font_size", 24)
+	dyn.tooltip_text = "Lowers the 3D resolution in busy moments to keep the frame rate steady (the HUD stays sharp)"
+	fps_row.add_child(dyn)
+	toggles["dynamic_resolution"] = dyn   # connected and refreshed with the other toggles
 	left_handed_button = CheckButton.new()
 	left_handed_button.text = "Left-handed"
 	left_handed_button.custom_minimum_size = Vector2(0, 56)

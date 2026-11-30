@@ -52,6 +52,7 @@ const Explosion := preload("res://effects/explosion.gd")
 const Grenade := preload("res://effects/grenade.gd")
 const Tutorial := preload("res://tutorial.gd")
 const AutoQuality := preload("res://auto_quality.gd")
+const DynamicResolution := preload("res://dynamic_resolution.gd")
 const Atmosphere := preload("res://atmosphere.gd")
 const Synth := preload("res://effects/synth_sounds.gd")
 ## High on phones: the 3D scene at this share of the screen resolution (still
@@ -80,6 +81,8 @@ var auto_quality: AutoQuality
 ## Colour grade, dust, light shafts, probes, flickering lamps (atmosphere.gd);
 ## null on maps without one (the Training Arena).
 var atmosphere: Node3D
+## Dynamic resolution (dynamic_resolution.gd), made by _apply_quality.
+var dyn_res: DynamicResolution
 ## Revives left this match (economy.gd REVIVES_PER_MATCH).
 var revives_left := Economy.REVIVES_PER_MATCH
 
@@ -219,6 +222,8 @@ func _start_auto_quality() -> void:
 	auto_quality.name = "AutoQuality"
 	auto_quality.measured_at = Settings.effective_quality()
 	add_child(auto_quality)
+	if dyn_res:
+		dyn_res.hold = true  # measure at the quality's own scale
 	auto_quality.picked.connect(func(q: int) -> void:
 		auto_quality = null
 		_apply_quality()
@@ -620,6 +625,18 @@ func _apply_quality() -> void:
 			environment.fog_enabled = true
 			environment.glow_enabled = true
 			flash_light.visible = true
+	_apply_dynamic_resolution(vp.scaling_3d_scale)
+
+
+## Dynamic resolution (dynamic_resolution.gd): starts at the quality's scale
+## and moves within its range; held there while Graphics Auto measures.
+func _apply_dynamic_resolution(base: float) -> void:
+	if dyn_res == null:
+		dyn_res = DynamicResolution.new()
+		dyn_res.name = "DynamicResolution"
+		add_child(dyn_res)
+	dyn_res.configure(Settings.effective_quality(), base, Settings.dynamic_resolution)
+	dyn_res.hold = auto_quality != null
 
 
 # The first time an effect is drawn, the browser has to compile its shaders,
