@@ -292,7 +292,7 @@ Each test is a SceneTree script that prints PASS/FAIL and exits 1 on failure:
 ```
 
 Tests: `test_progression`, `test_economy`, `test_game_loop`, `test_maps`,
-`test_weapons`, `test_combat_feel`, `test_enemies`, `test_mobile`,
+`test_weapons`, `test_perf`, `test_combat_feel`, `test_enemies`, `test_mobile`,
 `test_training`, `test_touch`, `test_soldiers`, `test_missions`, `test_drops`, `test_tps`, `test_attachments`, `test_motion`, `test_navigation` (run that one with `--fixed-fps 60`). Most accept `-- --shots <folder>`
 (without `--headless`) to save screenshots for a visual check.
 
@@ -545,6 +545,32 @@ FBX 6.1 that Blender can't; bones lose the `mixamorig_` prefix) ->
 - Size: ~11 MB of glb/webp in the repo; ~1.4 MB of animation libraries.
 - `tools/enemy_shots.gd -- --shots <dir> [--maps]` (with a window): each type
   close up, a line-up, and a gameplay shot per map.
+
+## Phone performance (`perf/`, `dynamic_resolution.gd`, `perf_config.gd`)
+
+Target: steady 30 FPS on Medium (Galaxy A24: Medium is GPU-bound, ~21 ms
+GPU at 0.6 scale, CPU floor ~22 ms; High ~43 ms GPU = too heavy for it).
+
+- **Frame cap** defaults to 30 (`Settings.fps_cap`, 60 in Settings). Auto
+  judges against the cap (`auto_quality.gd` SHARES_30 for 30).
+- **Dynamic resolution** (`Settings.dynamic_resolution`, on; Settings >
+  Dynamic Res): `dynamic_resolution.gd`, made by `main._apply_quality`,
+  moves `scaling_3d_scale` within `perf_config.gd` DYN_RANGE from the
+  viewport's measured GPU time (frame time when unavailable, web); held
+  while Auto measures, inert in headless runs. The HUD stays full res.
+- Hitch guards: `TacticalSoldier.prewarm()` (tree, Pro library, radio
+  sounds) at load; `player.show_all_view_models` always prewarms the lens
+  view with a 4x model mounted; `loading_screen.gd` Curtain covers the
+  match's first frames until they settle; DamageFlash hidden when clear;
+  explosions / impacts draw fewer particles below High (overdraw).
+- Phone runs: `perf/perf_run.gd` (flag `files/perf_run`: `<mode> <map>
+  <quality> <camera> [scope] [secs=] [cap=] [dynres=] [haptics=off]
+  [probe|gprobe]`), driven by `tools/device_bench.ps1` (`-Suite full |
+  quick | defaults | heat`, `-Compare builds/perf/baseline.md` flags >10%
+  drops, exit 2). Tables in `builds/perf/` (baseline.md, after*.md).
+  `probe` / `gprobe` price subsystems / GPU features by switching them off
+  in turn (toggling fog / MSAA live recompiles: ignore those spikes).
+- `test_perf` (+ `-- --compare a.md --with b.md`).
 
 ## Build and publish
 
