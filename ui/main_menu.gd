@@ -14,6 +14,7 @@ const LoadingScreen := preload("res://ui/loading_screen.gd")
 const WeaponTour := preload("res://weapon_tour.gd")
 const SoldiersDemo := preload("res://soldiers/soldiers_demo.gd")
 const MapBench := preload("res://map_bench.gd")
+const PerfRun := preload("res://perf/perf_run.gd")
 const Maps := preload("res://maps.gd")
 const AchievementsMenu := preload("res://ui/achievements_menu.gd")
 const COLOR_GOLD := Color(1.0, 0.8, 0.35)
@@ -58,6 +59,9 @@ func _ready() -> void:
 	if MapBench.requested():  # debug builds: map_bench.gd (the Yard, Zombies mode)
 		Settings.tutorial_done = true  # not saved
 		LoadingScreen.go.call_deferred(get_tree(), Maps.LIST[0])
+		return
+	if PerfRun.requested():  # debug builds: perf/perf_run.gd (tools/device_bench.ps1)
+		PerfRun.launch(get_tree())
 		return
 	if SoldiersDemo.requested():  # debug builds: soldiers/soldiers_demo.gd
 		SoldiersDemo.apply_options()
