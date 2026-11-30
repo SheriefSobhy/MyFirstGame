@@ -100,6 +100,8 @@ if ($CompareOnly) {
 
 $devices = (& $adb devices) | Select-String -Pattern "\tdevice$"
 if (-not $devices) { Write-Error "No device connected over adb."; exit 1 }
+# (-File joins an array into one "a,b" string: split it again.)
+$Specs = @($Specs | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $list = if ($Specs.Count -gt 0) { $Specs } else { $suites[$Suite] }
 $model = ((& $adb shell getprop ro.product.model) | Out-String).Trim()
 $rawDir = Join-Path (Split-Path $Out) ("raw_" + [IO.Path]::GetFileNameWithoutExtension($Out))

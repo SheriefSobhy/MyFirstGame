@@ -87,6 +87,20 @@ static func _soft_texture() -> GradientTexture2D:
 	return _soft_tex
 
 
+## Share of the particles drawn below High: the fireball and smoke are big
+## soft sprites, and close to the camera they cover the screen many times
+## over (100+ ms GPU frames on an A24 at Medium).
+const PHONE_PARTICLES := 0.55
+
+# Below High: fewer, slightly bigger sprites (about the same look, much less overdraw).
+static func _amount(n: int) -> int:
+	# The Settings autoload looked up at run time (test scripts preload this file).
+	var settings := (Engine.get_main_loop() as SceneTree).root.get_node_or_null("Settings")
+	if settings == null or settings.effective_quality() >= 2:  # High
+		return n
+	return maxi(roundi(n * PHONE_PARTICLES), 3)
+
+
 func _particle_material(additive: bool) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -103,7 +117,9 @@ func _emitter(amount: int, lifetime: float, size: float, additive: bool) -> CPUP
 	p.emitting = false
 	p.one_shot = true
 	p.explosiveness = 1.0
-	p.amount = amount
+	p.amount = _amount(amount)
+	if p.amount < amount:
+		size *= 1.1
 	p.lifetime = lifetime
 	p.local_coords = false
 	var quad := QuadMesh.new()

@@ -66,6 +66,7 @@ func _ready() -> void:
 	$Enemies.child_entered_tree.connect(_arm_soldier)  # before any soldier spawns
 	for gun: String in Cfg.DROP_GUNS:
 		WeaponDrop.model_for(gun, Settings.effective_quality())
+	TacticalSoldier.prewarm()
 	super._ready()
 	distant_fire = AudioStreamPlayer.new()
 	distant_fire.name = "DistantFire"

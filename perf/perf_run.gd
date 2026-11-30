@@ -64,7 +64,7 @@ static func requested() -> bool:
 
 static func parse(line: String) -> Dictionary:
 	var s := {"mode": "combat", "map": "yard", "quality": "medium", "camera": "fpp", "scope": false,
-			"secs": 60.0, "anims": "new", "cap": 60, "dynres": "", "haptics": true}
+			"secs": 60.0, "anims": "new", "cap": 60, "dynres": "", "haptics": true, "probe": false, "gprobe": false}
 	var words := line.strip_edges().split(" ", false)
 	for i in words.size():
 		var w := words[i]
@@ -88,6 +88,11 @@ static func parse(line: String) -> Dictionary:
 			s.dynres = w.trim_prefix("dynres=")
 		elif w == "haptics=off":
 			s.haptics = false
+		elif w == "probe":
+			s.probe = true
+		elif w == "gprobe":
+			s.probe = true
+			s.gprobe = true
 	return s
 
 
@@ -218,6 +223,8 @@ func _measure(ms: float) -> void:
 	_sec_frames += 1
 	_sec_time += ms
 	_sec_worst = maxf(_sec_worst, ms)
+	if spec.probe:
+		_probe_tick(ms, parts)
 	if _sec_time >= 1000.0:
 		_per_second.append([snappedf(1000.0 * _sec_frames / _sec_time, 0.1), snappedf(_sec_worst, 0.1), snappedf(scale, 0.01)])
 		_sec_frames = 0
@@ -235,6 +242,94 @@ func _measure(ms: float) -> void:
 				", ".join(what), parts.x, parts.y, parts.z, parts.w]
 	if _t >= spec.secs:
 		_finish()
+
+
+# "probe" (diagnosis only): from 8 s on, each subsystem in turn stops
+# processing for 2 s (0.5 s settle, then measured); the frame time it saves
+# is its cost. States: all on, enemies, HUD, atmosphere, player.
+const PROBE_STATES := ["all", "enemies", "hud", "atmosphere", "player", "enemies_hidden"]
+const GPU_STATES := ["all", "shadows", "fog", "msaa", "hud_hidden", "scale_half", "atmos_hidden", "lights"]
+var _probe_scale := 0.6
+var _light_vis := {}
+var _probe_state := -1
+var _probe_t := 0.0
+var _probe_sum := {}     # state -> [frames, ms sum, gpu sum]
+
+
+func _probe_nodes(state: String) -> Array:
+	match state:
+		"enemies", "enemies_hidden":
+			return _main.get_node("Enemies").get_children() if _main.has_node("Enemies") else []
+		"hud":
+			return [_main.hud]
+		"atmosphere":
+			return [_main.atmosphere] if _main.atmosphere else []
+		"player":
+			return [_player]
+	return []
+
+
+func _probe_set(state: String, on: bool) -> void:
+	var vp := get_viewport()
+	match state:
+		"shadows":
+			_main.sun.shadow_enabled = on
+			return
+		"fog":
+			_main.environment.fog_enabled = on
+			return
+		"msaa":
+			vp.msaa_3d = Viewport.MSAA_2X if on else Viewport.MSAA_DISABLED
+			return
+		"hud_hidden":
+			_main.hud.visible = on
+			return
+		"scale_half":
+			vp.scaling_3d_scale = _probe_scale if on else _probe_scale * 0.5
+			return
+		"atmos_hidden":
+			if _main.atmosphere:
+				_main.atmosphere.visible = on
+			return
+		"lights":
+			for l: Node in _main.find_children("*", "OmniLight3D", true, false) + _main.find_children("*", "SpotLight3D", true, false):
+				if on:
+					(l as Light3D).visible = _light_vis.get(l, (l as Light3D).visible)
+				else:
+					_light_vis[l] = (l as Light3D).visible
+					(l as Light3D).visible = false
+			return
+	for n: Node in _probe_nodes(state):
+		if not is_instance_valid(n):
+			continue
+		n.process_mode = Node.PROCESS_MODE_INHERIT if on else Node.PROCESS_MODE_DISABLED
+		if state == "enemies_hidden" and n is Node3D:
+			(n as Node3D).visible = on
+
+
+func _probe_tick(ms: float, parts: Vector4) -> void:
+	if _t < 8.0:
+		return
+	_probe_t += ms / 1000.0
+	var states: Array = GPU_STATES if spec.gprobe else PROBE_STATES
+	if _probe_state < 0:
+		_probe_scale = get_viewport().scaling_3d_scale
+		_light_vis.clear()
+	if _probe_state < 0 or _probe_t >= 2.0:
+		if _probe_state >= 0:
+			_probe_set(states[_probe_state], true)
+		_probe_state = (_probe_state + 1) % states.size()
+		_probe_set(states[_probe_state], false)
+		_probe_t = 0.0
+		return
+	if _probe_t < 0.5:
+		return
+	var key: String = states[_probe_state]
+	var a: Array = _probe_sum.get(key, [0, 0.0, 0.0])
+	a[0] += 1
+	a[1] += ms
+	a[2] += parts.w
+	_probe_sum[key] = a
 
 
 func _physics_process(delta: float) -> void:
@@ -425,6 +520,9 @@ func _finish() -> void:
 	}
 	var lines := PackedStringArray([JSON.stringify(r)])
 	lines.append("per_second " + JSON.stringify(_per_second))
+	for key: String in _probe_sum:
+		var a: Array = _probe_sum[key]
+		lines.append("probe %-15s off: frame %.1f ms, gpu %.1f ms (%d frames)" % [key, a[1] / a[0], a[2] / a[0], a[0]])
 	for h: String in _hitches.slice(0, 40):
 		lines.append("hitch " + h)
 	var f := FileAccess.open(REPORT, FileAccess.WRITE)

@@ -61,6 +61,7 @@ signal fired
 
 const Weapons := preload("res://weapon_stats.gd")
 const Haptics := preload("res://effects/haptics.gd")
+const AttachmentVisuals := preload("res://attachment_visuals.gd")
 const Economy := preload("res://economy.gd")
 const WeaponModel := preload("res://weapon_model.gd")
 const WeaponView := preload("res://weapon_view.gd")
@@ -233,6 +234,7 @@ var _aim_breath_t := 0.0     # clock for the breathing sway while aiming
 var _tail_player: AudioStreamPlayer  # the gunshot's room tail (second layer)
 var acoustics := "open"      # "open" (yard, town) or "indoor" (warehouse): the tail
 var _showing_all := false    # every gun model shown for the GPU prewarm (show_all_view_models)
+var _prewarm_scope: Node3D    # a scope model shown during that prewarm
 var _spread := 0.0           # extra spread from sustained fire (degrees)
 var _weapon_tween: Tween     # reload / switch / pump animation
 var _sound_tween: Tween      # reload sounds
@@ -1634,11 +1636,18 @@ func show_all_view_models(on: bool) -> void:
 		a.visible = on or a == current
 	_casings.warm(on, camera.global_position - camera.global_basis.z * 0.5)
 	# The scope view's shaders and the guns' see-through copies compile now
-	# too (only when a gun has a scope attachment: first aim, no hitch).
-	var any_scope := _attach.any(func(a: Dictionary) -> bool:
-		return AttCfg.LIST.get(a.get("sight", ""), {}).get("view", "") == "scope")
+	# too, with a scope model mounted for the moment (its materials and their
+	# copies): a scope picked up or equipped mid-match then aims in without
+	# the ~1 s of 60-90 ms frames the first aim cost on a phone.
 	_lens_view.set_active(false, view_model)
-	if on and any_scope:
+	if _prewarm_scope != null:
+		_prewarm_scope.queue_free()
+		_prewarm_scope = null
+	if on:
+		_prewarm_scope = AttachmentVisuals.piece("x4")
+		_prewarm_scope.scale = Vector3.ONE * 0.01
+		_prewarm_scope.position = Vector3(0, 0, -0.5)
+		view_model.add_child(_prewarm_scope)
 		_lens_view.set_blur(Settings.effective_quality() == Settings.Quality.HIGH)
 		_lens_view.update(Vector2(0.5, 0.5), 0.02, 0.02, camera.near * 1.08)
 		_lens_view.set_active(true, view_model, "x4")

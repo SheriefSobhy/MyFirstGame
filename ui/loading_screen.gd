@@ -151,4 +151,59 @@ func _process(delta: float) -> void:
 	progress_bar.value = move_toward(progress_bar.value, goal, BAR_SPEED * delta)
 	if _loaded != null and progress_bar.value >= 1.0:
 		set_process(false)
+		_add_curtain()
 		get_tree().change_scene_to_packed(_loaded)
+
+
+# The first frames of a match are slow (every material's GPU pipeline, the
+# lightmap and textures go to the GPU as they are first drawn: up to ~2 s on
+# a phone). A copy of this screen stays on top of the match until the frames
+# settle, then fades, so the player never sees the game frozen.
+func _add_curtain() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var curtain := Curtain.new()
+	curtain.name = "LoadCurtain"
+	var copy := duplicate() as Control
+	copy.set_script(null)
+	curtain.add_child(copy)
+	get_tree().root.add_child(curtain)
+
+
+## The loading screen's copy over the first frames of the match (above).
+class Curtain extends CanvasLayer:
+	const SETTLED_FRAMES := 8     # in a row under SETTLED_MS
+	const SETTLED_MS := 50.0
+	const MAX_TIME := 5.0         # lifted after this whatever happens
+	const FADE_TIME := 0.25
+	const MIN_SHOWN := 0.4        # s of the match under it at least
+	var _last := 0
+	var _good := 0
+	var _time := 0.0
+	var _fade := -1.0
+
+	func _ready() -> void:
+		layer = 128
+		process_mode = PROCESS_MODE_ALWAYS
+		for c: Node in find_children("*", "Control", true, false):
+			(c as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_last = Time.get_ticks_usec()
+
+	func _process(_delta: float) -> void:
+		var now := Time.get_ticks_usec()
+		var ms := (now - _last) / 1000.0
+		_last = now
+		_time += ms / 1000.0
+		if _fade >= 0.0:
+			_fade += ms / 1000.0
+			(get_child(0) as Control).modulate.a = clampf(1.0 - _fade / FADE_TIME, 0.0, 1.0)
+			if _fade >= FADE_TIME:
+				queue_free()
+			return
+		var scene := get_tree().current_scene
+		if scene == null or scene.scene_file_path == SCENE:
+			_time = 0.0   # the match isn't in yet
+			return
+		_good = _good + 1 if ms < SETTLED_MS else 0
+		if (_good >= SETTLED_FRAMES and _time >= MIN_SHOWN) or _time >= MAX_TIME:
+			_fade = 0.0

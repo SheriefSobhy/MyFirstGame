@@ -251,6 +251,22 @@ func _ready() -> void:
 		_wait_left = randf_range(Cfg.PATROL_WAIT.x, Cfg.PATROL_WAIT.y)
 
 
+## What the first soldier would otherwise build in its _ready, in the middle
+## of the fight (~18 ms on a PC, a 100+ ms frame on a phone): the shared
+## animation tree, the Pro Rifle Pack library, the synthesized radio sounds.
+## soldiers_mode.gd calls this while the level loads.
+static func prewarm() -> void:
+	fx_materials()
+	Synth.radio()
+	Synth.radio_alert()
+	if Settings.new_animations():
+		if _pro_lib == null:
+			_pro_lib = load(MCfg.LIBRARY)
+		_tree_root_new()
+	else:
+		_tree_root()
+
+
 ## The tracer and muzzle flash materials (shared by every soldier; the mode
 ## draws them once at load so the first shot doesn't stall on shaders).
 static func fx_materials() -> Array[StandardMaterial3D]:

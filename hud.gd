@@ -114,6 +114,7 @@ var _sight := "iron"
 
 
 func _ready() -> void:
+	damage_flash.visible = false  # shown only while it flashes (flash_damage)
 	feedback = CombatFeedback.new()
 	feedback.name = "CombatFeedback"
 	add_child(feedback)
@@ -643,8 +644,12 @@ func flash_damage() -> void:
 	if _flash_tween:
 		_flash_tween.kill()
 	damage_flash.color.a = 0.45
+	damage_flash.visible = true
 	_flash_tween = create_tween()
 	_flash_tween.tween_property(damage_flash, "color:a", 0.0, 0.6)
+	# Hidden when clear: a full-screen quad at alpha 0 still costs the GPU a
+	# full-resolution blend every frame (~1 ms on a phone).
+	_flash_tween.tween_callback(damage_flash.hide)
 
 
 func set_score(value: int) -> void:
