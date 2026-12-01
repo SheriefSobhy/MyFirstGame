@@ -693,10 +693,7 @@ func _test_locomotion_new() -> void:
 		check(body.new_legs == "move" and absf(body._leg_offset) < 0.1 and absf(body.rig.twist) <= Cfg.CHEST_TWIST + 0.01,
 				"New: %s: legs face the body (%.0f deg), the %s clips (angle %.0f)" % [d[1], rad_to_deg(body._leg_offset), d[1], body._move_angle])
 		slide = await _foot_slide(body)
-		# The pack's "run backward right" slips a little by itself (its feet
-		# measure 3.96 m/s against 4.4-4.9 for the others; 0.4-0.7 m/s here).
-		var limit := 0.65 if d[1] == "back-right" else 0.5
-		check(slide < limit, "New: %s: the planted foot moves %.2f m/s" % [d[1], slide])
+		check(slide < 0.5, "New: %s: the planted foot moves %.2f m/s" % [d[1], slide])
 		await _shot("m2_" + String(d[1]).replace("-", "_"))
 	# Sprint: the sprint gait (any direction), the rifle carried low.
 	_put_player(Vector3(0, 0, 12))
@@ -801,22 +798,43 @@ func _lean(body: Node3D) -> float:
 	return back.angle_to(Vector3.UP)
 
 
-# Ground speed of the planted foot (whichever is lower) over a second of
-# running: its mean velocity while it's down (single samples jitter with
-# the physics / frame timing, the mean doesn't). It should stay put while
-# the body moves on at 5 m/s.
+# Ground speed of the planted foot (whichever is lower) over two seconds of
+# running (a few full strides): its mean velocity while it's down. It
+# should stay put while the body moves on at 5 m/s.
+#
+# Sampled at the game's own frame cap (Settings.fps_cap; headless runs are
+# otherwise uncapped): the body moves per physics tick but the pose per
+# rendered frame, so at ~120 uncapped frames a second each sample caught the
+# pose 0-2 frames past the tick (jitter that didn't always average out). At
+# the cap every frame carries the same whole number of ticks.
 func _foot_slide(body: Node3D) -> float:
+	var cap := Engine.max_fps
+	Engine.max_fps = settings.fps_cap
+	await frames(2)
 	var prev := {}
 	var samples := []  # [height of the lower foot, its ground velocity]
-	for i in 61:
+	# Physics ticks since the last sample: a frame can carry several (the
+	# cap, or a slow frame when the machine is busy), and the feet move that
+	# many ticks' worth: the speed is per tick, not per sample.
+	var ticks := [0]
+	var count := func() -> void: ticks[0] += 1
+	physics_frame.connect(count)
+	var elapsed := 0
+	while elapsed < Engine.physics_ticks_per_second * 2:
+		ticks[0] = 0
 		await physics_frame
 		await process_frame
+		elapsed += ticks[0]
 		var now := {"LeftFoot": body.posed.LeftToeBase, "RightFoot": body.posed.RightToeBase}
-		if not prev.is_empty():
+		# A frame that hit the step limit lost time (the animation ran on, the
+		# body didn't): no ground speed to read from it.
+		if not prev.is_empty() and ticks[0] < Engine.max_physics_steps_per_frame:
 			var low: String = "LeftFoot" if now.LeftFoot.y < now.RightFoot.y else "RightFoot"
 			var d: Vector3 = now[low] - prev[low]
-			samples.append([now[low].y, Vector2(d.x, d.z) * Engine.physics_ticks_per_second])
+			samples.append([now[low].y, Vector2(d.x, d.z) * Engine.physics_ticks_per_second / maxi(ticks[0], 1)])
 		prev = now
+	physics_frame.disconnect(count)
+	Engine.max_fps = cap
 	# Planted = within 3 cm of the lowest the feet get (not the running
 	# clip's flight phase, when neither foot is down).
 	var floor_y := INF

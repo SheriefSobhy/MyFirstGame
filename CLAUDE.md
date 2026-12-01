@@ -497,8 +497,10 @@ speed, hitbox, damage, navigation, AI or control changes. Numbers:
   (8 clips, back at both ends), gaits in a BlendSpace1D by level, every clip
   stretched to `CYCLE` (sync on), one TimeScale = cycle rate from the ground
   speed. A gait plays alone (time-scaled) except within `GAIT_BAND` of the
-  geometric mean of two gaits' speeds. Player 5 m/s = run, sprint = sprint.
-  `run_br` slips ~0.5 m/s by itself (test_tps allows 0.65 there).
+  geometric mean of two gaits' speeds, averaged over the 8 directions (one
+  switch speed for all: a slow clip like `run_br` must not pull its direction
+  into sprint). Player 5 m/s = run, sprint = sprint. `STRIDE_TRIM` fine-tunes
+  single clips (every run direction slips < 0.25 m/s).
 - TPP (`tps_character.gd` `_build_tree_new` / `_update_legs_new`): legs
   face the body; standing, they keep their world yaw until 60 deg off, then
   turn 90 (seeked; leg_yaw follows the clip's turn curve scaled to the

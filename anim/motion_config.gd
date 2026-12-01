@@ -18,10 +18,15 @@ const LIBRARY := "res://assets/models/enemies/rifle_pro_anims.res"
 const CYCLE := 1.0
 ## Playback rate limits, x the clips' recorded speed.
 const RATE := Vector2(0.4, 1.6)
-## Gaits blend only within this share either side of the speed where both
-## would be played equally off their own (the geometric mean of their
-## speeds); elsewhere one gait plays alone, time-scaled (mixing two gaits'
-## steps slides a little).
+## Stride trim per clip (x the calibrated stride, so a shorter one plays
+## faster): the planted foot of these three still slid ~0.4 m/s in the blend
+## tree with the clip's measured ground speed; ~0.1-0.2 with it. Kept here,
+## not in the library, so re-running loco_calibrate keeps it.
+const STRIDE_TRIM := {"run_b": 0.93, "run_bl": 0.93, "run_l": 0.93}
+## Gaits blend only within this share either side of the switch speed (the
+## geometric mean of the two gaits' speeds averaged over the 8 directions,
+## the same for every direction); elsewhere one gait plays alone,
+## time-scaled (mixing two gaits' steps slides a little).
 const GAIT_BAND := 0.08
 ## Setting off / stopping: the moving clips fade in up to this share of the
 ## slowest gait's speed (idle below it, smoothed with BLEND_SMOOTH).

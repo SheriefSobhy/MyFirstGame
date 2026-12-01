@@ -23,6 +23,7 @@ var gaits: Array = []
 var _speed: Array = []   # per gait: 9 ground speeds (m/s), one per point
 var _stride: Array = []  # per gait: 9 strides (m per clip loop)
 var _length: Array = []  # per gait: 9 clip lengths (s)
+var _switch := PackedFloat32Array()  # speed (m/s) where gait i gives way to i + 1
 
 
 ## `scale` = the model's scale (clip speeds are at scale 1).
@@ -36,11 +37,24 @@ func _init(lib: AnimationLibrary, gait_list: Array, scale: float) -> void:
 			var a := lib.get_animation(g + "_" + p[1])
 			var v := maxf(float(a.get_meta("ground_speed", 1.0)), 0.1) * scale
 			sp.append(v)
-			st.append(v * a.length)
+			st.append(v * a.length * float(Cfg.STRIDE_TRIM.get(g + "_" + p[1], 1.0)))
 			ln.append(a.length)
 		_speed.append(sp)
 		_stride.append(st)
 		_length.append(ln)
+	# One switch speed for every direction, from each gait's average over the
+	# 8: a slow clip (run / sprint back-right) must not pull its own direction
+	# into the next gait at a speed the others still run at.
+	for i in gaits.size() - 1:
+		_switch.append(sqrt(_mean(_speed[i]) * _mean(_speed[i + 1])))
+
+
+# Over the 8 directions (the last point repeats the first: back).
+static func _mean(arr: PackedFloat32Array) -> float:
+	var total := 0.0
+	for i in 8:
+		total += arr[i]
+	return total / 8.0
 
 
 static func _at(arr: PackedFloat32Array, angle: float) -> float:
@@ -65,7 +79,7 @@ func drive(speed: float, angle: float) -> Vector3:
 	# one clip would play as much too fast as the next one too slow.
 	level = float(n)
 	for i in n - 1:
-		var c := sqrt(_at(_speed[i], angle) * _at(_speed[i + 1], angle))
+		var c := _switch[i]
 		if speed < c * (1.0 + Cfg.GAIT_BAND):
 			level = 1.0 + i + smoothstep(c * (1.0 - Cfg.GAIT_BAND), c * (1.0 + Cfg.GAIT_BAND), speed)
 			break
