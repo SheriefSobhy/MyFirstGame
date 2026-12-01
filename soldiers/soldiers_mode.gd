@@ -22,6 +22,7 @@ const TacticalSoldier := preload("res://soldiers/tactical_soldier.gd")
 const DamageIndicator := preload("res://soldiers/damage_indicator.gd")
 const SoldiersDemo := preload("res://soldiers/soldiers_demo.gd")
 const WeaponDrop := preload("res://soldiers/weapon_drop.gd")
+const DropPool := preload("res://soldiers/drop_pool.gd")
 const AttachmentPickup := preload("res://soldiers/attachment_pickup.gd")
 const AttCfg := preload("res://attachments_config.gd")
 const Weapons := preload("res://weapon_stats.gd")
@@ -54,6 +55,8 @@ var _distant_shots := 0    # shots left in the burst
 ## drops one (tests set it), and a crate waiting for the cover spots.
 var attachment_drop_chance: float = AttCfg.SOLDIER_DROP_CHANCE
 var _crate_pending := false
+## Parked weapon pickups (soldiers/drop_pool.gd).
+var drop_pool: DropPool
 
 
 func _ready() -> void:
@@ -66,6 +69,11 @@ func _ready() -> void:
 	$Enemies.child_entered_tree.connect(_arm_soldier)  # before any soldier spawns
 	for gun: String in Cfg.DROP_GUNS:
 		WeaponDrop.model_for(gun, Settings.effective_quality())
+	# Dropped guns come from a pool built now (a death builds nothing).
+	drop_pool = DropPool.new()
+	drop_pool.name = "WeaponDropPool"
+	add_child(drop_pool)
+	drop_pool.fill(Cfg.DROP_GUNS)
 	TacticalSoldier.prewarm()
 	super._ready()
 	distant_fire = AudioStreamPlayer.new()
@@ -374,8 +382,22 @@ func _prewarm_soldier_fx() -> void:
 	icon.global_position = spot
 	icon.visible = true
 	warm.append(icon)
+	# A soldier's death: the pooled gun pickups and every loose attachment
+	# drop (the attachment models, the ring) are drawn now, not mid-fight.
+	drop_pool.show_for_prewarm(true, spot)
+	for id: String in AttCfg.LIST:
+		var p := AttachmentPickup.new()
+		p.id = id
+		p.process_mode = Node.PROCESS_MODE_DISABLED
+		add_child(p)
+		p.remove_from_group(AttachmentPickup.GROUP)
+		p.global_position = spot
+		p.scale = Vector3.ONE * 0.01
+		warm.append(p)
 	for i in 3:
 		await get_tree().process_frame
+	if is_instance_valid(drop_pool):
+		drop_pool.show_for_prewarm(false)
 	for mi in warm:
 		mi.queue_free()
 
@@ -427,19 +449,21 @@ func _drop_weapon(soldier: Node3D) -> void:
 	if not space.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + side, 1)).is_empty():
 		side = Vector3.ZERO
 	var down := space.intersect_ray(PhysicsRayQueryParameters3D.create(from + side, from + side + Vector3.DOWN * 4.0, 1))
-	var drop := WeaponDrop.new()
+	var pos: Vector3 = down.position if not down.is_empty() else soldier.global_position
+	# A parked pickup from the pool (built at load), moved into place.
+	var drop: Node3D = drop_pool.take(index)
 	drop.player = player
 	drop.index = index
 	var mag: int = Weapons.LIST[index].mag_size
 	drop.rounds = roundi(mag * randf_range(Cfg.DROP_AMMO.x, Cfg.DROP_AMMO.y))
+	drop.spare = 0
 	drop.lifetime = Cfg.DROP_LIFETIME
-	drop.position = down.position if not down.is_empty() else soldier.global_position
-	add_child.call_deferred(drop)
+	drop.activate.call_deferred(pos)
 	# Now and then an attachment the player doesn't own yet, on the other side.
 	if randf() < attachment_drop_chance:
 		var id: String = Progress.pick_locked_attachment()
 		if id != "":
-			var at: Vector3 = drop.position - side * 1.6 if side != Vector3.ZERO else drop.position + Vector3(0.6, 0, 0)
+			var at: Vector3 = pos - side * 1.6 if side != Vector3.ZERO else pos + Vector3(0.6, 0, 0)
 			spawn_attachment.call_deferred(id, at, false)
 
 

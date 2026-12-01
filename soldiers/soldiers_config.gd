@@ -176,3 +176,6 @@ const DROP_BLINK := 5.0        # blinks for the last seconds
 const DROP_RADIUS := 1.1       # m: walking this close picks it up
 const DROP_DELAY := 0.6        # s after landing before it can be taken
 const DROP_RING := Color(1.0, 0.82, 0.35, 0.55)
+## Pickups built at load (soldiers/drop_pool.gd), split by the DROP_GUNS
+## weights (at least 2 of each); more only if that many lie around at once.
+const DROP_POOL := 10

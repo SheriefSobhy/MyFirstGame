@@ -86,11 +86,20 @@ func _run() -> void:
 	var rifle := _index("rifle")
 	var pistol := _index("pistol")
 
+	# The pickups are built at load (soldiers/drop_pool.gd) and parked.
+	var pool: Node3D = main.drop_pool
+	var pooled := pool.get_child_count()
+	check(pooled >= Cfg.DROP_GUNS.size() * 2 and _drops().is_empty(),
+			"%d gun pickups built at load, parked (none in play)" % pooled)
 	var s := await _kill_one()
 	await seconds(0.2)
 	check(_drops().size() == 1 and String(s.carried) in Cfg.DROP_GUNS, "a dead soldier drops its gun (%s)" % s.carried)
 	check(not s._gun.visible, "and no longer holds it")
 	var d: Node3D = _drops()[0]
+	var d_gun: String = d.model_gun()
+	var idle: int = pool.idle_count(d_gun)
+	check(d.get_parent() == pool and pool.get_child_count() == pooled and d.visible,
+			"the drop is a parked pickup put in place (nothing built: %d pickups)" % pool.get_child_count())
 	var mag: int = Weapons.LIST[d.index].mag_size
 	check(d.rounds >= roundi(mag * Cfg.DROP_AMMO.x) and d.rounds <= roundi(mag * Cfg.DROP_AMMO.y),
 			"with a part magazine (%d of %d)" % [d.rounds, mag])
@@ -103,6 +112,9 @@ func _run() -> void:
 	await _step_to(d.global_position)
 	check(_drops().is_empty() and player._reserve[ak] == before + 12 and player.weapon_index == ak,
 			"walking over a gun you have takes its ammo (%d -> %d)" % [before, player._reserve[ak]])
+	check(is_instance_valid(d) and not d.visible and d.process_mode == Node.PROCESS_MODE_DISABLED
+			and pool.idle_count(d_gun) == idle + 1 and pool.get_child_count() == pooled,
+			"taken: the pickup goes back to the pool (parked, not freed)")
 
 	# Full: it stays.
 	await _step_to(start)

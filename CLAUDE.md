@@ -126,6 +126,8 @@ Play → choose a mode (`maps.gd` `MODES`) → choose a map. Both modes on all
   or Assault Rifle (`soldiers_config.gd` DROP_*, unlocked ones only) and drop
   it on death (`soldiers/weapon_drop.gd`). Walking over: ammo if owned, else it
   replaces the gun in hand, which is left there; handguns are never given up.
+  Pickups come from a pool (`soldiers/drop_pool.gd`, `DROP_POOL`) built and
+  drawn once at load (with every loose attachment drop): a death builds nothing.
   Test: `test_drops`.
 
 ## Attachments (`attachments_config.gd`)

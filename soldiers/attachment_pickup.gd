@@ -16,6 +16,8 @@ var player: CharacterBody3D
 var id := ""            # attachments_config.gd LIST
 var crate := false      # a crate (stays) or a loose drop (goes after DROP_LIFETIME)
 
+static var _rings: Array = [null, null]   # loose drop, crate (_ring)
+
 var _lifetime := 0.0
 var _item: Node3D
 var _t := 0.0
@@ -33,21 +35,30 @@ func _ready() -> void:
 		_item.position.y = 0.55
 		add_child(_item)
 	var ring := MeshInstance3D.new()
-	var torus := TorusMesh.new()
-	torus.inner_radius = 0.5 if crate else 0.4
-	torus.outer_radius = torus.inner_radius + 0.05
-	torus.rings = 24
-	torus.ring_segments = 3
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.albedo_color = Cfg.DROP_RING
-	torus.material = m
-	ring.mesh = torus
+	ring.mesh = _ring(crate)
 	ring.scale.y = 0.2
 	ring.position.y = 0.03
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(ring)
+
+
+# The glowing ring round it (one mesh and material each for loose drops and
+# crates, shared: a drop builds no new material mid-fight).
+static func _ring(for_crate: bool) -> TorusMesh:
+	var key := int(for_crate)
+	if _rings[key] == null:
+		var torus := TorusMesh.new()
+		torus.inner_radius = 0.5 if for_crate else 0.4
+		torus.outer_radius = torus.inner_radius + 0.05
+		torus.rings = 24
+		torus.ring_segments = 3
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.albedo_color = Cfg.DROP_RING
+		torus.material = m
+		_rings[key] = torus
+	return _rings[key]
 
 
 # An olive crate with a blue band and a lid.
