@@ -499,8 +499,8 @@ speed, hitbox, damage, navigation, AI or control changes. Numbers:
   speed. A gait plays alone (time-scaled) except within `GAIT_BAND` of the
   geometric mean of two gaits' speeds, averaged over the 8 directions (one
   switch speed for all: a slow clip like `run_br` must not pull its direction
-  into sprint). Player 5 m/s = run, sprint = sprint. `STRIDE_TRIM` fine-tunes
-  single clips (every run direction slips < 0.25 m/s).
+  into sprint). Player 5 m/s = run, sprint = sprint. Strides come straight from the
+  calibrated clips (no per-clip trim).
 - TPP (`tps_character.gd` `_build_tree_new` / `_update_legs_new`): legs
   face the body; standing, they keep their world yaw until 60 deg off, then
   turn 90 (seeked; leg_yaw follows the clip's turn curve scaled to the
@@ -604,4 +604,9 @@ GPU at 0.6 scale, CPU floor ~22 ms; High ~43 ms GPU = too heavy for it).
 - **Quality** (`Atmosphere.apply_quality`, called from `main._apply_quality`):
   Low = baked light + grade; Medium = + fog, dust, flickering lamps; High = +
   probes, shafts, glow, emergency lights. Auto uses the same switch.
+- **Draw calls**: the atmosphere stays <= 12 visible meshes per map at High
+  (`test_maps`); `merge_shafts` (warehouse) joins same-looking shafts.
+- Tests read this PC's `settings.cfg` (quality, FPS cap), which can hide
+  failures: also run with `APPDATA` pointed at an empty folder (defaults:
+  High, 30 FPS).
 - `map_shots.gd -- --shots <dir>` saves High and Low pictures per view.

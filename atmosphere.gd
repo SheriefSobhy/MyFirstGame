@@ -59,6 +59,8 @@ func _ready() -> void:
 		_make_dust(_cfg.dust)
 	for s: Dictionary in _cfg.get("shafts", []):
 		_make_shaft(s)
+	if _cfg.get("merge_shafts", false):
+		_merge_shafts()
 	for p: Dictionary in _cfg.get("probes", []):
 		_make_probe(p)
 	for f: Dictionary in _cfg.get("flicker", []):
@@ -194,6 +196,34 @@ func _make_shaft(s: Dictionary) -> void:
 	mi.transform = Transform3D(Basis(x, y, x.cross(y)), start + dir * length * 0.5)
 	add_child(mi)
 	_shafts.append(mi)
+
+
+# One draw call per look instead of one per shaft: shafts with the same
+# material numbers become one mesh ("merge_shafts" maps). Additive and without
+# depth writes, so the picture doesn't depend on their order.
+func _merge_shafts() -> void:
+	var groups := {}  # material numbers -> shafts
+	for mi in _shafts:
+		var mat := (mi.mesh as CylinderMesh).material as ShaderMaterial
+		var key := str(["beam_color", "intensity", "fade_in", "fade_out"].map(
+				func(p: String) -> Variant: return mat.get_shader_parameter(p)))
+		if not groups.has(key):
+			groups[key] = []
+		groups[key].append(mi)
+	_shafts.clear()
+	for key: String in groups:
+		var st := SurfaceTool.new()
+		for mi: MeshInstance3D in groups[key]:
+			st.append_from(mi.mesh, 0, mi.transform)
+		var mesh := st.commit()
+		mesh.surface_set_material(0, (groups[key][0].mesh as CylinderMesh).material)
+		var merged: MeshInstance3D = groups[key][0]
+		for mi: MeshInstance3D in groups[key].slice(1):
+			mi.free()
+		merged.mesh = mesh
+		merged.transform = Transform3D.IDENTITY
+		merged.name = "Shaft%d" % _shafts.size()
+		_shafts.append(merged)
 
 
 # --- Floor grime ------------------------------------------------------------------

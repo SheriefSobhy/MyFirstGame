@@ -802,17 +802,23 @@ func _lean(body: Node3D) -> float:
 # running (a few full strides): its mean velocity while it's down. It
 # should stay put while the body moves on at 5 m/s.
 #
-# Sampled at the game's own frame cap (Settings.fps_cap; headless runs are
-# otherwise uncapped): the body moves per physics tick but the pose per
-# rendered frame, so at ~120 uncapped frames a second each sample caught the
-# pose 0-2 frames past the tick (jitter that didn't always average out). At
-# the cap every frame carries the same whole number of ticks.
+# Only intervals with the same foot planted at both ends count. Judging by the
+# end alone also took in each touchdown (the foot still swinging at the start):
+# at 30 FPS a contact is only 3-4 samples, so those read as up to 1 m/s of
+# slide that isn't there.
+#
+# Sampled at one frame per physics tick (headless runs are otherwise
+# uncapped): the body moves per physics tick but the pose per rendered frame,
+# so at ~120 uncapped frames a second each sample caught the pose 0-2 frames
+# past the tick. Not at the 30 FPS default cap: a 0.4 s run cycle is then
+# exactly 12 frames, every cycle is sampled at the same 12 poses and one
+# 2 s window read 0.23-0.62 m/s for a slide that averages 0.26.
 func _foot_slide(body: Node3D) -> float:
 	var cap := Engine.max_fps
-	Engine.max_fps = settings.fps_cap
+	Engine.max_fps = Engine.physics_ticks_per_second
 	await frames(2)
 	var prev := {}
-	var samples := []  # [height of the lower foot, its ground velocity]
+	var samples := []  # [lower foot, its height before, after, its ground velocity]
 	# Physics ticks since the last sample: a frame can carry several (the
 	# cap, or a slow frame when the machine is busy), and the feet move that
 	# many ticks' worth: the speed is per tick, not per sample.
@@ -831,7 +837,7 @@ func _foot_slide(body: Node3D) -> float:
 		if not prev.is_empty() and ticks[0] < Engine.max_physics_steps_per_frame:
 			var low: String = "LeftFoot" if now.LeftFoot.y < now.RightFoot.y else "RightFoot"
 			var d: Vector3 = now[low] - prev[low]
-			samples.append([now[low].y, Vector2(d.x, d.z) * Engine.physics_ticks_per_second / maxi(ticks[0], 1)])
+			samples.append([prev[low].y, now[low].y, Vector2(d.x, d.z) * Engine.physics_ticks_per_second / maxi(ticks[0], 1)])
 		prev = now
 	physics_frame.disconnect(count)
 	Engine.max_fps = cap
@@ -839,15 +845,16 @@ func _foot_slide(body: Node3D) -> float:
 	# clip's flight phase, when neither foot is down).
 	var floor_y := INF
 	for s: Array in samples:
-		floor_y = minf(floor_y, s[0])
+		floor_y = minf(floor_y, s[1])
 	var total := Vector2.ZERO
 	var n := 0
 	for s: Array in samples:
-		if s[0] < floor_y + 0.03:
-			total += s[1]
+		if s[0] < floor_y + 0.03 and s[1] < floor_y + 0.03:
+			total += s[2]
 			n += 1
-	var mean := total / maxi(n, 1)
-	return mean.length()
+	if n == 0:
+		return INF  # never planted: nothing measured, so don't pass
+	return (total / n).length()
 
 
 func _test_actions() -> void:

@@ -89,6 +89,8 @@ const MAPS := {
 		"fog": {"color": Color(0.06, 0.07, 0.11), "density": 0.014, "sky_affect": 0.5, "sun_scatter": 0.0},
 		"dust": {"color": Color(1.0, 0.86, 0.62, 0.35), "amount": 100, "size": 0.03, "box": Vector3(16, 6, 16), "lifetime": 10.0},
 		"grime": {"area": Rect2(-15, -12, 36, 24), "stains": 30, "cracks": 18, "oil": 18},
+		# Same-looking shafts share a mesh (draw-call budget, test_maps).
+		"merge_shafts": true,
 		"shafts": [
 			# Under the ceiling lights.
 			{"kind": "cone", "pos": Vector3(-12.0, 6.0, 0.0), "len": 6.0, "r0": 0.25, "r1": 3.0, "color": Color(1.0, 0.82, 0.55), "intensity": 0.15},

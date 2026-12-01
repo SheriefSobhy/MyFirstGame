@@ -37,7 +37,7 @@ func _init(lib: AnimationLibrary, gait_list: Array, scale: float) -> void:
 			var a := lib.get_animation(g + "_" + p[1])
 			var v := maxf(float(a.get_meta("ground_speed", 1.0)), 0.1) * scale
 			sp.append(v)
-			st.append(v * a.length * float(Cfg.STRIDE_TRIM.get(g + "_" + p[1], 1.0)))
+			st.append(v * a.length)
 			ln.append(a.length)
 		_speed.append(sp)
 		_stride.append(st)
