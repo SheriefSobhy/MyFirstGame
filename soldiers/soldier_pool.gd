@@ -22,6 +22,7 @@ var made := 0
 var reused := 0
 var _parked: Array[Node] = []
 var _rebuild := 0   # stale soldiers still to rebuild (refresh)
+var _stale: Array[Node] = []   # built for another quality, to free (refresh)
 
 
 ## The settings a soldier is built for.
@@ -54,15 +55,18 @@ func parked() -> int:
 ## the switch, instead of one per spawn later.
 func refresh() -> void:
 	var k := key()
-	var stale := _parked.filter(func(s: Node) -> bool: return s.pool_key != k)
-	for s: Node in stale:
+	for s: Node in _parked.filter(func(p: Node) -> bool: return p.pool_key != k):
 		_parked.erase(s)
-		s.free()
-	_rebuild += stale.size()
+		_stale.append(s)
 
 
+# One stale soldier freed or one new one built a frame (freeing all 8 at
+# once added ~150 ms to the frame of the quality switch on an A24).
 func _process(_delta: float) -> void:
-	if _rebuild > 0:
+	if not _stale.is_empty():
+		_stale.pop_back().free()
+		_rebuild += 1
+	elif _rebuild > 0:
 		_rebuild -= 1
 		fill(1)
 
@@ -115,7 +119,8 @@ func _make() -> Node:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:
-		for s in _parked:
+		for s in _parked + _stale:
 			if is_instance_valid(s):
 				s.free()
 		_parked.clear()
+		_stale.clear()

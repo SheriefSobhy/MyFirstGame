@@ -543,13 +543,13 @@ func _test_pool() -> void:
 	var parked: int = pool.parked()
 	settings.quality = (settings.effective_quality() + 1) % 3
 	main._apply_quality()
-	await frames(parked + 3)
+	await frames(parked * 2 + 3)
 	var k: String = pool.key()
 	check(parked > 0 and pool.parked() == parked and pool._parked.all(func(p: Node) -> bool: return p.pool_key == k),
 			"a quality change rebuilds the %d parked soldiers for it" % parked)
 	settings.quality = q0
 	main._apply_quality()
-	await frames(parked + 3)
+	await frames(parked * 2 + 3)
 
 
 func _test_regen() -> void:
