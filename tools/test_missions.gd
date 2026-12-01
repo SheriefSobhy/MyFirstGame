@@ -515,8 +515,9 @@ func _test_sabotage() -> void:
 	await seconds(M.BLAST_STAGGER * n + 0.2)
 	check(obj.targets.all(func(t: Node) -> bool: return t.destroyed and t._fire.size() == 2),
 			"every target blows up and burns")
-	check(main.find_children("*", "Node3D", false, false).any(func(c: Node) -> bool: return c.get_script() == preload("res://effects/explosion.gd")),
-			"big explosion effects")
+	check(main.find_children("*", "Node3D", false, false).any(func(c: Node) -> bool:
+			return c.get_script() == preload("res://effects/explosion.gd") and (c as Node3D).visible),
+			"big explosion effects")  # (parked ones in the effect pool are hidden)
 	await _wait_result(false)
 	check(main.ui.result.visible and main.ui.result_title.text == "MISSION FAILED", "outside the exit when they blow = fail")
 	# Retry: plant everything, wait in the exit zone.

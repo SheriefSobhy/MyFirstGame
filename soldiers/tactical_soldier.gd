@@ -196,8 +196,38 @@ var death_clip := ""
 var ragdoll: Node = null
 static var _clip_speeds := {}    # walk / back / left / right / run: m/s at model scale 1
 
+## Pooling (soldiers/soldier_pool.gd): the pool it goes back to when its
+## corpse has sunk away (null = freed, as before), and the settings it was
+## built for (model LOD, foot IK, animation set).
+var pool: Node = null
+var pool_key := ""
+## Variables built once with the soldier (its model, rig, sounds, effects,
+## animation tree...), kept when it is reused; every other variable goes
+## back to its declared default (prepare_reuse).
+const KEEP_ON_REUSE := ["kind", "stats", "_setup_done", "_glow_materials", "_muzzle", "_gun", "_skel",
+		"_hand_r", "_hand_l", "_laser", "_glint", "_tracer", "_sfx", "_head_bone", "_head_end_bone",
+		"_head_length", "anim", "agent", "collision", "growl_player", "hit_player", "meshes",
+		"_muzzle_flash", "_tracers", "_tracer_runs", "_gun_sfx", "_radio_sfx", "_icon", "_tree",
+		"new_anims", "_loco", "_motion", "alert", "pool", "pool_key", "_reuse", "_built", "_guns", "_life"]
+## Declared defaults of the other variables (read from a new soldier).
+static var _defaults := {}
+var _reuse := false
+## Times it was reused (a timer from an earlier life checks it).
+var _life := 0
+## What a pooled soldier was built with: children, skeleton children, mesh
+## material overrides (reuse removes anything added later: a ragdoll, the
+## Commander's beret, a mission's radio...), name and collision layers.
+var _built := {}
+## gun (enemy.gd CARRIED_MODELS) -> [rifle, muzzle, pivot scale]: the models
+## mounted in its hand so far; the carried one shows.
+var _guns := {}
+
 
 func _ready() -> void:
+	if _reuse:
+		_reuse = false
+		_ready_again()
+		return
 	super._ready()
 	add_to_group("hears_noise")
 	_muzzle_flash = MeshInstance3D.new()
@@ -243,12 +273,199 @@ func _ready() -> void:
 	_icon.position.y = stats.height + Cfg.ICON_HEIGHT
 	add_child(_icon)
 	_setup_tree()
+	_ready_tail()
+	if pool != null:
+		_remember_build()
+
+
+# The end of _ready, for a new and a reused soldier alike.
+func _ready_tail() -> void:
 	_percept_timer = randf() * Cfg.PERCEPTION_TICK  # spread the checks over frames
 	_prev_yaw = rotation.y
 	if awareness == Aware.COMBAT and _player:
 		_known_pos = _player.global_position  # reinforcements / pushers: told where the player is
 	elif awareness == Aware.UNAWARE and guard_post != Vector3.INF:
 		_wait_left = randf_range(Cfg.PATROL_WAIT.x, Cfg.PATROL_WAIT.y)
+
+
+# --- Pooling (soldiers/soldier_pool.gd) -------------------------------------------
+
+## Reads the declared defaults of the variables reuse resets, from a soldier
+## that hasn't entered the tree yet (the pool calls it once).
+static func capture_defaults(fresh: Node) -> void:
+	if not _defaults.is_empty():
+		return
+	for p: Dictionary in fresh.get_property_list():
+		if not (p.usage & PROPERTY_USAGE_SCRIPT_VARIABLE) or p.name in KEEP_ON_REUSE:
+			continue
+		var v: Variant = fresh.get(p.name)
+		_defaults[p.name] = v.duplicate(true) if v is Array or v is Dictionary else v
+
+
+# After the first _ready of a pooled soldier: what it was built with.
+func _remember_build() -> void:
+	var overrides: Array = []
+	for mi: MeshInstance3D in meshes:
+		var mats: Array = []
+		for s in mi.get_surface_override_material_count():
+			mats.append(mi.get_surface_override_material(s))
+		overrides.append(mats)
+	_built = {"children": get_children(), "skel_children": _skel.get_children(), "meshes": meshes.duplicate(),
+			"overrides": overrides, "layer": collision_layer, "mask": collision_mask}
+	if _gun and _gun.get_child_count() > 0:
+		_guns[carried] = [_gun.get_child(0), _muzzle, _gun.scale]
+
+
+## Pool fill (at load): every gun it may carry, mounted now (hidden), so a
+## reuse only switches which one shows.
+func mount_guns(list: Array) -> void:
+	if _gun == null:
+		return
+	for gun: String in list:
+		if not _guns.has(gun):
+			var m := _mount_rifle(gun)
+			_guns[gun] = m
+			(m[0] as Node3D).visible = false
+	_show_carried()
+
+
+func _show_carried() -> void:
+	if _gun == null:
+		return
+	_gun.visible = true
+	if not _guns.has(carried):
+		_guns[carried] = _mount_rifle(carried)
+	for gun: String in _guns:
+		(_guns[gun][0] as Node3D).visible = gun == carried
+	_muzzle = _guns[carried][1]
+	_gun.scale = _guns[carried][2]
+
+
+## The corpse sank away: back to the pool (or freed without one).
+func _corpse_gone() -> void:
+	if pool != null and is_instance_valid(pool) and pool.is_inside_tree():
+		pool.release(self)
+	else:
+		queue_free()
+
+
+## Pool: everything this soldier did since it was built is undone while it
+## is still in the tree (the pool then takes it out): outside connections to
+## its signals (as if it had been freed), whatever was added to it, sounds,
+## effects, hit flash, tints, ragdoll, and a new animation tree (a tree keeps
+## its playback state).
+func recycle_cleanup() -> void:
+	for sig: String in ["died", "health_changed", "stuck", "shot_at_player", "alerted", "fled"]:
+		for c: Dictionary in get_signal_connection_list(sig):
+			disconnect(sig, c.callable)
+	_end_ghost()
+	if _flinch_tween:
+		_flinch_tween.kill()
+	var model: Node3D = $Model
+	model.rotation.x = 0.0
+	model.visible = true
+	for c: Node in get_children():
+		if not c in _built.children:
+			remove_child(c)
+			c.free()
+	for c: Node in _skel.get_children():
+		if not c in _built.skel_children:
+			_skel.remove_child(c)
+			c.free()
+	_skel.reset_bone_poses()
+	for p: AudioStreamPlayer3D in [_sfx, hit_player, growl_player, _gun_sfx, _radio_sfx]:
+		p.stop()
+	_hide_laser()
+	_tracer.visible = false
+	_muzzle_flash.visible = false
+	for i in _tracers.size():
+		_tracers[i].visible = false
+		_tracer_runs[i] = {}
+	_icon.visible = false
+	var built_meshes: Array = _built.meshes
+	for m in built_meshes.size():
+		var mi := built_meshes[m] as MeshInstance3D
+		mi.material_overlay = null
+		var mats: Array = _built.overrides[m]
+		for s in mats.size():
+			mi.set_surface_override_material(s, mats[s])
+	if _motion:
+		_motion.forward = Vector3.FORWARD
+		_motion.lean = Vector2.ZERO
+		_motion.foot_ground = 0.0
+		_motion.foot_on = false
+		_motion.foot_delta = 0.016
+		if _motion.foot_ik:
+			_motion.foot_ik = FootIK.new()
+	if _tree:
+		var old := _tree
+		$Model.remove_child(old)
+		old.free()
+		_tree = _new_tree()
+
+
+## Pool: a parked soldier made ready to be spawned again: every variable not
+## in KEEP_ON_REUSE back to its default, a standing upright body with its
+## full capsule, in the "enemies" group. The spawner then sets it up as a
+## new one (position, alert, guard post...) and adds it to the scene; its
+## _ready (_ready_again) does what a new soldier's _ready does.
+func prepare_reuse() -> void:
+	for k: String in _defaults:
+		var v: Variant = _defaults[k]
+		set(k, v.duplicate(true) if v is Array or v is Dictionary else v)
+	transform = Transform3D.IDENTITY
+	velocity = Vector3.ZERO
+	name = "Enemy"
+	process_mode = Node.PROCESS_MODE_INHERIT
+	visible = true
+	collision_layer = _built.layer
+	collision_mask = _built.mask
+	collision.disabled = false
+	var capsule := collision.shape as CapsuleShape3D
+	capsule.height = stats.height
+	collision.position.y = stats.height * 0.5
+	add_to_group("enemies")
+	_life += 1
+	_reuse = true
+	request_ready()
+
+
+func _enter_tree() -> void:
+	if _reuse:
+		# What enemy.gd's _enter_tree sets for a new one (the rest is built).
+		max_hp = hp_override if hp_override > 0 else stats.hp
+		hp = max_hp
+		return
+	super._enter_tree()
+
+
+# A reused soldier's _ready: enemy.gd's and this script's _ready for what
+# isn't built already.
+func _ready_again() -> void:
+	meshes = _built.meshes.duplicate()  # (@onready looked them up again, gun included)
+	_player = get_tree().get_first_node_in_group("player")
+	if _tree == null:
+		_start_anim()
+	_growl_timer = randf_range(1.0, 6.0)
+	agent.navigation_layers = Types.nav_layer(kind)
+	agent.max_speed = stats.speed * speed_scale * 1.2
+	agent.avoidance_enabled = not silent
+	agent.velocity = Vector3.ZERO
+	agent.target_position = global_position
+	_progress_from = global_position
+	_show_carried()
+	_shot_cooldown = randf_range(0.8, 1.6)
+	_strafe_dir = 1.0 if randf() < 0.5 else -1.0
+	health_changed.emit(hp, max_hp)
+	_icon.text = "?"
+	_icon.modulate = Color.WHITE
+	_icon.visible = false
+	_icon.position.y = stats.height + Cfg.ICON_HEIGHT
+	if _tree:
+		_stance = 1.0 if awareness == Aware.COMBAT else 0.0
+		_set_stance()
+		_tree.active = true
+	_ready_tail()
 
 
 ## What the first soldier would otherwise build in its _ready, in the middle
@@ -1299,33 +1516,42 @@ func _setup_tree() -> void:
 			_clip_speeds[k] = maxf(lib.get_animation(clip).get_meta("ground_speed", 1.0), 0.1)
 	anim.stop()
 	anim.active = false
-	_tree = AnimationTree.new()
-	_tree.name = "AnimationTree"
-	$Model.add_child(_tree)
-	_tree.root_node = _tree.get_path_to(_skel.get_parent())
-	_tree.add_animation_library(&"", lib)
 	new_anims = Settings.new_animations()
+	if new_anims and _pro_lib == null:
+		_pro_lib = load(MCfg.LIBRARY)
+	_tree = _new_tree()
 	if new_anims:
-		if _pro_lib == null:
-			_pro_lib = load(MCfg.LIBRARY)
-		_tree.add_animation_library(&"pro", _pro_lib)
 		_loco = ProLoco.new(_pro_lib, LOCO_GAITS, stats.model_scale)
-		_tree.tree_root = _tree_root_new()
 		_motion = SoldierMotion.new()
 		_motion.name = "SoldierMotion"
 		if Settings.effective_quality() > Settings.Quality.LOW:
 			_motion.foot_ik = FootIK.new()
 			_motion.foot_exclude.assign([get_rid()])
 		_skel.add_child(_motion)
-	else:
-		_tree.tree_root = _tree_root()
-	_tree.set(P_LOCO_SPEED, 1.0)
-	_tree.set(P_JAB_SPEED, stats.anim_speed.attack)
-	_tree.set(P_DEATH_SPEED, stats.anim_speed.death)
-	_tree.set(P_HIT_SPEED, Cfg.HIT_REACT_SPEED)
 	_stance = 1.0 if awareness == Aware.COMBAT else 0.0
 	_set_stance()
 	_tree.active = true
+
+
+# The AnimationTree (on the model, inactive) with its libraries, the shared
+# tree and the fixed speeds.
+func _new_tree() -> AnimationTree:
+	var t := AnimationTree.new()
+	t.name = "AnimationTree"
+	t.active = false
+	$Model.add_child(t)
+	t.root_node = t.get_path_to(_skel.get_parent())
+	t.add_animation_library(&"", Types.anim_library(kind))
+	if new_anims:
+		t.add_animation_library(&"pro", _pro_lib)
+		t.tree_root = _tree_root_new()
+	else:
+		t.tree_root = _tree_root()
+	t.set(P_LOCO_SPEED, 1.0)
+	t.set(P_JAB_SPEED, stats.anim_speed.attack)
+	t.set(P_DEATH_SPEED, stats.anim_speed.death)
+	t.set(P_HIT_SPEED, Cfg.HIT_REACT_SPEED)
+	return t
 
 
 ## The clip blend the tree is in ("loco", "crouch", "aim", "jab", "death"; for tests).
@@ -1490,8 +1716,9 @@ func _start_death_new() -> void:
 	if not Ragdoll.allowed():
 		return
 	var push := _last_hit_dir * MCfg.RAGDOLL_PUSH
+	var life := _life
 	get_tree().create_timer(MCfg.RAGDOLL_DELAY, false).timeout.connect(func() -> void:
-		if is_instance_valid(self) and is_inside_tree() and state == State.DEAD:
+		if is_instance_valid(self) and is_inside_tree() and state == State.DEAD and _life == life:
 			ragdoll = Ragdoll.start(self, _skel, push, CORPSE_TIME - 1.0 - MCfg.RAGDOLL_DELAY)
 			if ragdoll and _tree:
 				_tree.active = false)

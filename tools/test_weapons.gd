@@ -558,6 +558,7 @@ func _test_grenades() -> void:
 	await _screenshot("grenade_explosion")
 	await seconds(0.5)
 	check(fx == null or not is_instance_valid(fx) or not fx._light.visible, "the light flash fades out")
+	await _test_explosion_reuse()
 
 	# Area damage with falloff: a grenade at rest in the open, enemies around it.
 	await seconds(1.0)
@@ -640,9 +641,37 @@ func _find_grenade() -> RigidBody3D:
 	return null
 
 
+# effects/effect_pool.gd: a finished explosion (scorch mark and all) goes off
+# again like a new one.
+func _test_explosion_reuse() -> void:
+	var Explosion: GDScript = preload("res://effects/explosion.gd")
+	var pool: Node = main.get_node("EffectPool")
+	var a: Node3D = pool.take(Explosion)
+	a.setup(Vector3(3, 0.3, 0), Vector3.UP, Vector3(3, 0, 0))
+	await frames(2)
+	a._time = a.LIFETIME  # done: only the scorch mark is left
+	await frames(2)
+	check(a._scorch.visible and not a._light.visible and not a._sound.playing, "after the blast only the scorch mark stays")
+	a._tween.custom_step(100.0)  # the scorch fades away
+	await frames(2)
+	check(not a.visible and pool.idle_count(Explosion) > 0, "then the explosion goes back to the pool")
+	var b: Node3D = pool.take(Explosion)
+	check(b == a and b.visible and main.get_child(main.get_child_count() - 1) == b, "the next blast reuses it")
+	b.setup(Vector3(3, 1.5, 0))  # in the air: no scorch
+	await frames(1)
+	var parts: Array = b.find_children("*", "CPUParticles3D", false, false)
+	check(not b._scorch.visible and b._light.visible and b._light.light_energy > 1.0 and b._sound.playing
+			and parts.all(func(p: CPUParticles3D) -> bool: return p.visible and p.emitting) and b._time < 0.2,
+			"and it goes off like a new one (no old scorch, light, sound, particles)")
+	b._time = b.LIFETIME
+	await frames(2)
+	check(not b.visible, "without a scorch mark it goes back at once")
+
+
 func _find_explosion() -> Node3D:
 	for n in main.get_children():
-		if n.get_script() == preload("res://effects/explosion.gd") and n.with_sound:
+		# (Parked ones in the effect pool, effects/effect_pool.gd, are hidden.)
+		if n.get_script() == preload("res://effects/explosion.gd") and n.with_sound and n.visible:
 			return n
 	return null
 

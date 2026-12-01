@@ -144,6 +144,13 @@ func flee_spot() -> Vector3:
 	return best
 
 
+func forget(soldier: Node) -> void:
+	super.forget(soldier)
+	bodyguards.erase(soldier)
+	if soldier == commander:
+		commander = null
+
+
 func _hide_commander() -> void:
 	if not is_instance_valid(commander):
 		return

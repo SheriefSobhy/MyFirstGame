@@ -74,6 +74,8 @@ func _ready() -> void:
 	objective.mode = self
 	objective.mission = mission
 	add_child(objective)
+	# A pooled soldier's body went away: the objective forgets it (as if freed).
+	soldier_pool.recycled.connect(objective.forget)
 	objective.setup()
 	_open_briefing.call_deferred()
 
@@ -214,7 +216,7 @@ func snap(pos: Vector3) -> Vector3:
 
 ## A Combat soldier at `pos`; `configure` is called before it enters the scene.
 func spawn_soldier_at(pos: Vector3, configure := Callable()) -> Node:
-	var soldier := SOLDIER_SCENE.instantiate()
+	var soldier := soldier_pool.take()
 	soldier.kind = "soldier"
 	soldier.position = snap(pos) + Vector3.UP * 0.1
 	if configure.is_valid():

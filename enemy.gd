@@ -107,6 +107,7 @@ const DEATH_SLIDE_MAX := 1.6
 
 const BLOOD_SCENE := preload("res://effects/blood_hit.tscn")
 const SPARKS_SCENE := preload("res://effects/impact_sparks.tscn")
+const EffectPool := preload("res://effects/effect_pool.gd")
 const FLASH_MATERIAL := preload("res://effects/hit_flash_material.tres")  # white overlay for hits
 const HIT_SOUNDS := [
 	preload("res://assets/sounds/impactPunch_medium_000.ogg"),
@@ -280,7 +281,7 @@ func _physics_process(delta: float) -> void:
 		if _state_time > CORPSE_TIME - 1.0:
 			position.y -= delta * 0.6
 		if _state_time > CORPSE_TIME:
-			queue_free()
+			_corpse_gone()
 		return
 
 	if not is_on_floor():
@@ -1084,22 +1085,36 @@ func _add_gun() -> void:
 	# it with its grip at the pivot.
 	_gun = Node3D.new()
 	hand.add_child(_gun)
-	var model: PackedScene = CARRIED_MODELS.get(carried, RIFLE_MODEL)
-	var rifle: Node3D = model.instantiate()
-	_gun.add_child(rifle)
-	WeaponModel.no_shadows(rifle)
-	var size := WeaponModel.measure(rifle)
-	var box: AABB = size.aabb
-	_gun.scale = Vector3.ONE * RIFLE_LENGTH / (box.size.x * stats.model_scale)
-	rifle.position = -Vector3(box.position.x + box.size.x * RIFLE_GRIP, box.get_center().y, box.get_center().z)
-	_muzzle = Node3D.new()
-	_muzzle.position = size.tip
-	rifle.add_child(_muzzle)
+	var mount := _mount_rifle(carried)
+	_gun.scale = mount[2]
+	_muzzle = mount[1]
 	_hand_r = _skel.find_bone("RightHand")
 	_hand_l = _skel.find_bone("LeftHand")
 	_laser = _beam(Color(1.0, 0.05, 0.05, 0.75), 0.012)
 	_glint = _make_glint()
 	_tracer = _beam(Color(3.0, 2.4, 1.2, 1.0), 0.03)
+
+
+## The `gun` model (CARRIED_MODELS) on the _gun pivot, its grip at the pivot:
+## [rifle, muzzle marker, the pivot scale that makes it RIFLE_LENGTH long].
+func _mount_rifle(gun: String) -> Array:
+	var model: PackedScene = CARRIED_MODELS.get(gun, RIFLE_MODEL)
+	var rifle: Node3D = model.instantiate()
+	_gun.add_child(rifle)
+	WeaponModel.no_shadows(rifle)
+	var size := WeaponModel.measure(rifle)
+	var box: AABB = size.aabb
+	rifle.position = -Vector3(box.position.x + box.size.x * RIFLE_GRIP, box.get_center().y, box.get_center().z)
+	var muzzle := Node3D.new()
+	muzzle.position = size.tip
+	rifle.add_child(muzzle)
+	return [rifle, muzzle, Vector3.ONE * RIFLE_LENGTH / (box.size.x * stats.model_scale)]
+
+
+## The corpse has sunk away: freed (tactical_soldier.gd puts a pooled
+## soldier back in its pool instead).
+func _corpse_gone() -> void:
+	queue_free()
 
 
 func _beam(color: Color, width: float) -> MeshInstance3D:
@@ -1314,8 +1329,7 @@ func _spawn_hit_effect(pos: Vector3, normal: Vector3, headshot: bool) -> void:
 
 func _spawn_spray(pos: Vector3, normal: Vector3) -> void:
 	var color: Variant = stats.blood
-	var fx: Node3D = (SPARKS_SCENE if color == null else BLOOD_SCENE).instantiate()
-	get_tree().current_scene.add_child(fx)
+	var fx: Node3D = EffectPool.spawn(get_tree(), SPARKS_SCENE if color == null else BLOOD_SCENE)
 	if color != null:
 		var drops := fx.get_node_or_null("Drops") as CPUParticles3D
 		if drops:

@@ -1,11 +1,14 @@
 extends Node3D
 ## Grenade explosion visuals and sound, built in code: a fireball, smoke,
 ## flying sparks, a short bright light flash and a dark scorch mark on the
-## ground. Removes itself when done. Damage is handled by grenade.gd.
+## ground. Removes itself when done (back to the effects/effect_pool.gd pool
+## when it came from there: built once, set up again for the next blast).
+## Damage is handled by grenade.gd.
 ##
 ## Usage: add to the scene, then call setup(position, ground_normal_or_zero).
 
 const SOUND := preload("res://assets/sounds/explosion.ogg")
+const EffectPool := preload("res://effects/effect_pool.gd")
 const LIFETIME := 2.6          # seconds until the node frees itself (smoke is longest)
 const LIGHT_ENERGY := 7.0
 const LIGHT_TIME := 0.35       # seconds for the flash to fade out
@@ -17,11 +20,19 @@ var with_sound := true
 var _time := 0.0
 var _light: OmniLight3D
 var _scorch: MeshInstance3D
+var _sound: AudioStreamPlayer3D
+var _built := false
+var _scorched := false            # this blast left a scorch mark
+var _emitters := {}               # emitter -> [amount, size] as designed (High)
+var _tween: Tween
 
 static var _soft_tex: GradientTexture2D
 
 
 func _ready() -> void:
+	if _built:
+		return
+	_built = true
 	_add_fireball()
 	_add_smoke()
 	_add_sparks()
@@ -38,17 +49,22 @@ func _ready() -> void:
 ## no scorch mark).
 func setup(pos: Vector3, ground_normal := Vector3.ZERO, ground_point := Vector3.ZERO) -> void:
 	global_position = pos
-	for p in find_children("*", "CPUParticles3D", false, false):
-		(p as CPUParticles3D).restart()
+	for p: CPUParticles3D in _emitters:
+		_fit_amount(p)
+		p.visible = true
+		p.restart()
+	_light.light_energy = LIGHT_ENERGY
+	_light.visible = true
 	if with_sound:
-		var sound := AudioStreamPlayer3D.new()
-		sound.stream = SOUND
-		sound.unit_size = 12.0
-		sound.max_db = 6.0
-		sound.volume_db = 4.0
-		sound.pitch_scale = randf_range(0.92, 1.05)
-		add_child(sound)
-		sound.play()
+		if _sound == null:
+			_sound = AudioStreamPlayer3D.new()
+			_sound.stream = SOUND
+			_sound.unit_size = 12.0
+			_sound.max_db = 6.0
+			_sound.volume_db = 4.0
+			add_child(_sound)
+		_sound.pitch_scale = randf_range(0.92, 1.05)
+		_sound.play()
 	if ground_normal != Vector3.ZERO and with_sound:
 		_add_scorch(ground_point, ground_normal)
 
@@ -59,16 +75,43 @@ func _process(delta: float) -> void:
 	_light.visible = _light.light_energy > 0.0
 	if _time >= LIFETIME:
 		set_process(false)
-		if _scorch == null:
-			queue_free()
+		if not _scorched:
+			EffectPool.release(self)
 		else:
-			for c in get_children():
-				if c != _scorch:
-					c.queue_free()
-			var tween := create_tween()
-			tween.tween_interval(SCORCH_TIME)
-			tween.tween_property(_scorch, "transparency", 1.0, 2.0)
-			tween.tween_callback(queue_free)
+			# Only the scorch mark stays (the rest is done by now).
+			for p: CPUParticles3D in _emitters:
+				p.visible = false
+			_light.visible = false
+			if _sound:
+				_sound.stop()
+			_tween = create_tween()
+			_tween.tween_interval(SCORCH_TIME)
+			_tween.tween_property(_scorch, "transparency", 1.0, 2.0)
+			_tween.tween_callback(func() -> void: EffectPool.release(self))
+
+
+## Parked in the effect pool: ready to go off again.
+func park() -> void:
+	if _tween:
+		_tween.kill()
+		_tween = null
+	_time = 0.0
+	set_process(true)
+	_scorched = false
+	if _scorch:
+		_scorch.visible = false
+		_scorch.transparency = 0.0
+	if _sound:
+		_sound.stop()
+
+
+# The particle count for the current quality (see _amount), as a new one would have.
+func _fit_amount(p: CPUParticles3D) -> void:
+	var base: Array = _emitters[p]
+	var n := _amount(base[0])
+	if p.amount != n:
+		p.amount = n
+		(p.mesh as QuadMesh).size = Vector2.ONE * base[1] * (1.1 if n < base[0] else 1.0)
 
 
 # A soft round dot texture shared by every particle here.
@@ -126,6 +169,7 @@ func _emitter(amount: int, lifetime: float, size: float, additive: bool) -> CPUP
 	quad.size = Vector2(size, size)
 	quad.material = _particle_material(additive)
 	p.mesh = quad
+	_emitters[p] = [amount, size / (1.1 if p.amount < amount else 1.0)]
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
 	p.direction = Vector3.UP
 	p.spread = 180.0
@@ -190,18 +234,23 @@ func _add_sparks() -> void:
 # A dark, soft-edged quad on the ground. Mix-blended (not multiply), which
 # keeps shadowed floor from turning black in the Compatibility renderer.
 func _add_scorch(point: Vector3, normal: Vector3) -> void:
-	_scorch = MeshInstance3D.new()
-	var quad := QuadMesh.new()
-	quad.size = Vector2(2.6, 2.6)
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.albedo_color = Color(0.03, 0.025, 0.02, 0.75)
-	m.albedo_texture = _soft_texture()
-	quad.material = m
-	_scorch.mesh = quad
-	_scorch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_scorch)
+	_scorched = true
+	if _scorch == null:
+		_scorch = MeshInstance3D.new()
+		var quad := QuadMesh.new()
+		quad.size = Vector2(2.6, 2.6)
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.albedo_color = Color(0.03, 0.025, 0.02, 0.75)
+		m.albedo_texture = _soft_texture()
+		quad.material = m
+		_scorch.mesh = quad
+		_scorch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_scorch)
+	_scorch.visible = true
+	_scorch.transparency = 0.0
+	_scorch.transform = Transform3D.IDENTITY
 	_scorch.global_position = point + normal * 0.015
 	var up := Vector3.UP if absf(normal.y) < 0.99 else Vector3.FORWARD
 	_scorch.look_at(_scorch.global_position - normal, up)

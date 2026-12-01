@@ -435,7 +435,8 @@ func _angle_to(e: Node3D) -> float:
 func _count_effects() -> Dictionary:
 	var n := {"blood": 0, "sparks": 0}
 	for c in current_scene.get_children():
-		if c.is_queued_for_deletion():
+		# (Parked ones in the effect pool, effects/effect_pool.gd, are hidden.)
+		if c.is_queued_for_deletion() or (c is Node3D and not (c as Node3D).visible):
 			continue
 		if c.scene_file_path.ends_with("blood_hit.tscn"):
 			n.blood += 1

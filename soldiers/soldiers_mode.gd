@@ -23,6 +23,7 @@ const DamageIndicator := preload("res://soldiers/damage_indicator.gd")
 const SoldiersDemo := preload("res://soldiers/soldiers_demo.gd")
 const WeaponDrop := preload("res://soldiers/weapon_drop.gd")
 const DropPool := preload("res://soldiers/drop_pool.gd")
+const SoldierPool := preload("res://soldiers/soldier_pool.gd")
 const AttachmentPickup := preload("res://soldiers/attachment_pickup.gd")
 const AttCfg := preload("res://attachments_config.gd")
 const Weapons := preload("res://weapon_stats.gd")
@@ -57,6 +58,8 @@ var attachment_drop_chance: float = AttCfg.SOLDIER_DROP_CHANCE
 var _crate_pending := false
 ## Parked weapon pickups (soldiers/drop_pool.gd).
 var drop_pool: DropPool
+## Soldiers are reused, not made mid-fight (soldiers/soldier_pool.gd).
+var soldier_pool: SoldierPool
 
 
 func _ready() -> void:
@@ -75,6 +78,11 @@ func _ready() -> void:
 	add_child(drop_pool)
 	drop_pool.fill(Cfg.DROP_GUNS)
 	TacticalSoldier.prewarm()
+	soldier_pool = SoldierPool.new()
+	soldier_pool.name = "SoldierPool"
+	soldier_pool.guns = Cfg.DROP_GUNS.keys()
+	add_child(soldier_pool)
+	soldier_pool.fill(Cfg.MAX_ALIVE)
 	super._ready()
 	distant_fire = AudioStreamPlayer.new()
 	distant_fire.name = "DistantFire"
@@ -152,7 +160,7 @@ func start_wave(n: int) -> void:
 
 
 func spawn_enemy() -> void:
-	var soldier := SOLDIER_SCENE.instantiate()
+	var soldier := soldier_pool.take()
 	soldier.kind = "soldier"
 	soldier.alert = false  # unaware: sweeps round a guess of where the player is
 	if not _spawn_queue.is_empty():
@@ -513,6 +521,12 @@ func _on_attachment_unlocked(id: String) -> void:
 		Progress.equip_attachment(w.name, id)
 		player.set_attachment(i, a.slot, id)
 
+
+
+func _apply_quality() -> void:
+	super._apply_quality()
+	if soldier_pool:
+		soldier_pool.refresh()  # parked soldiers built for another quality
 
 
 # Combat only fields soldiers: nothing else to load up front.

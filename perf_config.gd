@@ -28,3 +28,7 @@ const DYN_SETTLE := 3.0
 ## Without GPU timings (web): lower when the average frame is this much
 ## slower than the cap's frame time; raise (slowly) only when right at the cap.
 const DYN_CPU_SLOW := 1.12
+
+## Hit effects made while the level loads (effects/effect_pool.gd, main.gd);
+## a fight that needs more makes more (they are kept for reuse).
+const EFFECT_POOL := {"hole": 30, "sparks": 16, "blood": 10, "explosion": 2}

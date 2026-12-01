@@ -37,6 +37,8 @@ const NEAR_SPAWN_DISTANCE := 30.0
 const BULLET_HOLE_SCENE := preload("res://effects/bullet_hole.tscn")
 const SPARKS_SCENE := preload("res://effects/impact_sparks.tscn")
 const BLOOD_SCENE := preload("res://effects/blood_hit.tscn")
+const EffectPool := preload("res://effects/effect_pool.gd")
+const PerfCfg := preload("res://perf_config.gd")
 const HIT_FLASH_MATERIAL := preload("res://effects/hit_flash_material.tres")
 const EnemyTypes := preload("res://enemy_types.gd")
 
@@ -83,6 +85,9 @@ var auto_quality: AutoQuality
 var atmosphere: Node3D
 ## Dynamic resolution (dynamic_resolution.gd), made by _apply_quality.
 var dyn_res: DynamicResolution
+## The quality _apply_quality last set up, and its 3D scale.
+var _applied_quality := -1
+var _quality_scale := 1.0
 ## Revives left this match (economy.gd REVIVES_PER_MATCH).
 var revives_left := Economy.REVIVES_PER_MATCH
 
@@ -150,6 +155,7 @@ func _ready() -> void:
 	player.acoustics = "indoor" if "warehouse" in map_id else "open"
 	_apply_quality()
 	Settings.changed.connect(_apply_quality)
+	_add_effect_pool()
 	_prewarm_effects()
 	_start_auto_quality()
 
@@ -587,6 +593,14 @@ func _wave_cleared() -> void:
 # the screen; the HUD always stays sharp). Medium matches the old phone setup.
 func _apply_quality() -> void:
 	var vp := get_viewport()
+	var q := Settings.effective_quality()
+	if q == _applied_quality:
+		# The same quality again (Graphics Auto kept it, or another setting
+		# changed): only the dynamic resolution. Setting the shadow atlas and
+		# filter again recompiled ~70 pipelines (a 290 ms frame on a phone).
+		_apply_dynamic_resolution(_quality_scale)
+		return
+	_applied_quality = q
 	if atmosphere:
 		atmosphere.apply_quality(Settings.effective_quality())
 	var flash_light: Light3D = player.get_node("%FlashLight")
@@ -625,7 +639,8 @@ func _apply_quality() -> void:
 			environment.fog_enabled = true
 			environment.glow_enabled = true
 			flash_light.visible = true
-	_apply_dynamic_resolution(vp.scaling_3d_scale)
+	_quality_scale = vp.scaling_3d_scale
+	_apply_dynamic_resolution(_quality_scale)
 
 
 ## Dynamic resolution (dynamic_resolution.gd): starts at the quality's scale
@@ -705,6 +720,18 @@ func _prewarm_effects() -> void:
 	hud.feedback.prewarm(false)
 	for node in warm:
 		node.queue_free()
+
+
+# Bullet holes, impact sparks and blood are reused (effects/effect_pool.gd),
+# a match's worth made now instead of one per bullet mid-fight.
+func _add_effect_pool() -> void:
+	var pool := EffectPool.new()
+	pool.name = EffectPool.NAME
+	add_child(pool)
+	pool.fill(BULLET_HOLE_SCENE, PerfCfg.EFFECT_POOL.hole)
+	pool.fill(SPARKS_SCENE, PerfCfg.EFFECT_POOL.sparks)
+	pool.fill(BLOOD_SCENE, PerfCfg.EFFECT_POOL.blood)
+	pool.fill(Explosion, PerfCfg.EFFECT_POOL.explosion)
 
 
 # The enemy types to load before the match starts.

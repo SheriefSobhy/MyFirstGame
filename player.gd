@@ -166,6 +166,7 @@ const ADS_SIGHT_DROP := 0.002   # iron sights sit this far (m, view space) below
 
 const BULLET_HOLE_SCENE := preload("res://effects/bullet_hole.tscn")
 const IMPACT_SCENE := preload("res://effects/impact_sparks.tscn")
+const EffectPool := preload("res://effects/effect_pool.gd")
 const FOOTSTEP_SOUNDS := [
 	preload("res://assets/sounds/footstep_concrete_000.ogg"),
 	preload("res://assets/sounds/footstep_concrete_001.ogg"),
@@ -1732,13 +1733,11 @@ func heal(amount: int) -> void:
 
 
 func _spawn_impact(point: Vector3, normal: Vector3, with_sparks: bool) -> void:
-	var scene_root := get_tree().current_scene
-	var hole := BULLET_HOLE_SCENE.instantiate()
-	scene_root.add_child(hole)
+	# From the match's effect pool (effects/effect_pool.gd), not instanced per shot.
+	var hole := EffectPool.spawn(get_tree(), BULLET_HOLE_SCENE)
 	hole.setup(point, normal)
 	if with_sparks:
-		var impact := IMPACT_SCENE.instantiate()
-		scene_root.add_child(impact)
+		var impact := EffectPool.spawn(get_tree(), IMPACT_SCENE)
 		impact.setup(point, normal)
 
 

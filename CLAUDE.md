@@ -99,6 +99,16 @@ Play → choose a mode (`maps.gd` `MODES`) → choose a map. Both modes on all
   hips down + leg IK; the pose only exists during `skeleton_updated`, so the
   crouched head hitbox is cached there) and stand up to fire. Poles and
   outer walls are skipped. The warehouse map has no low objects.
+- **Soldier pool** (`soldiers/soldier_pool.gd`): soldiers are reused, never
+  instanced mid-fight (`MAX_ALIVE` built at load, every DROP_GUNS gun
+  mounted). A sunk corpse is `recycle_cleanup`ed (outside signal links cut,
+  added children such as the ragdoll / beret / hunt radio freed, a new
+  AnimationTree: a tree keeps its playback state) and parked;
+  `take()` -> `prepare_reuse()` resets every variable not in
+  `KEEP_ON_REUSE` to its declared default, then `_ready_again`. Missions
+  forget a recycled soldier (`objective.forget`, as if freed). Built for
+  another quality / animation set = freed (Auto's pick rebuilds them).
+  New variables are reset automatically; add built-once ones to KEEP_ON_REUSE.
 - Soldier AI `tactical_soldier.gd` (extends `enemy.gd`); a cover whose peek
   showed nothing is skipped until the player moves. Spawns >= 16 m from the
   player, out of sight if possible. Damage indicator + regen.
@@ -575,6 +585,13 @@ GPU at 0.6 scale, CPU floor ~22 ms; High ~43 ms GPU = too heavy for it).
   `probe` / `gprobe` price subsystems / GPU features by switching them off
   in turn (toggling fog / MSAA live recompiles: ignore those spikes).
 - `test_perf` (+ `-- --compare a.md --with b.md`).
+- **Hitches**: `device_bench.ps1 -Suite hitches -Fresh -Hitches -Out
+  builds/perf/hitches_after.md` (fresh save: Auto + High, TPP); every frame
+  over 50 ms with what happened and per-frame script time, sorted by
+  `tools/hitch_report.ps1`. Hit effects and explosions are pooled
+  (`effects/effect_pool.gd`, sizes `perf_config.gd` EFFECT_POOL: release
+  instead of queue_free); `main._apply_quality` does nothing when the
+  quality didn't change (re-setting shadows recompiled ~70 pipelines).
 
 ## Build and publish
 

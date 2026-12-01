@@ -3,6 +3,7 @@ extends MeshInstance3D
 ## (Real Decal nodes aren't supported by the Compatibility renderer.)
 
 const ImpactEffect := preload("res://effects/impact_effect.gd")
+const EffectPool := preload("res://effects/effect_pool.gd")
 const MAX_HOLES := 30      # oldest holes are removed beyond this
 const LIFETIME := 12.0     # seconds before a hole fades out
 const FADE_TIME := 1.0
@@ -19,7 +20,7 @@ func setup(pos: Vector3, normal: Vector3) -> void:
 	add_to_group("bullet_holes")
 	var holes := get_tree().get_nodes_in_group("bullet_holes")
 	if holes.size() > MAX_HOLES:
-		holes[0].queue_free()
+		EffectPool.release(holes[0])
 
 
 func _process(delta: float) -> void:
@@ -27,4 +28,11 @@ func _process(delta: float) -> void:
 	if _age > LIFETIME:
 		transparency = clampf((_age - LIFETIME) / FADE_TIME, 0.0, 1.0)
 		if _age > LIFETIME + FADE_TIME:
-			queue_free()
+			EffectPool.release(self)
+
+
+## Parked in the effect pool (effects/effect_pool.gd): out of the count, new again.
+func park() -> void:
+	remove_from_group("bullet_holes")
+	_age = 0.0
+	transparency = 0.0

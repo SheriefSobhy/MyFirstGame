@@ -5,6 +5,7 @@ extends RefCounted
 ## explosion visuals and sound (explosion.gd).
 
 const Explosion := preload("res://effects/explosion.gd")
+const EffectPool := preload("res://effects/effect_pool.gd")
 const Haptics := preload("res://effects/haptics.gd")
 const LOS_MASK := 3              # walls and props that block the blast
 const SHAKE_RANGE := 25.0        # camera shake fades out at this distance
@@ -21,9 +22,9 @@ static func detonate(source: Node3D, pos: Vector3, radius: float, max_damage: in
 	# Soldiers in earshot come to look (tactical_soldier.gd hear_explosion).
 	tree.call_group("hears_noise", "hear_explosion", pos)
 
-	# Visuals and sound, with a scorch mark if the floor is just below.
-	var fx := Explosion.new()
-	tree.current_scene.add_child(fx)
+	# Visuals and sound, with a scorch mark if the floor is just below (a
+	# pooled one, built at load: effects/effect_pool.gd).
+	var fx := EffectPool.spawn(tree, Explosion)
 	var down := PhysicsRayQueryParameters3D.create(pos + Vector3.UP * 0.1, pos + Vector3.DOWN * 1.0, LOS_MASK)
 	down.exclude = exclude
 	var ground := space.intersect_ray(down)

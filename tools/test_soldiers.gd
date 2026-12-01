@@ -87,6 +87,7 @@ func _run() -> void:
 			await _test_crouch()
 		await _test_flank()
 		await _test_hits_and_death()
+		await _test_pool()
 		await _test_regen()
 		await _test_perception()
 		_test_saved_apart()
@@ -464,6 +465,91 @@ func _test_hits_and_death() -> void:
 	check(s.state == s.State.DEAD and s.last_hit_was_headshot(), "a headshot kills it (death animation)")
 	check(main.kills == kills + 1 and main.economy.cash > cash and progress.xp > xp, "the kill pays cash and XP")
 	check(s.cover.is_empty(), "a dead soldier frees its cover point")
+
+
+# Soldier pool (soldiers/soldier_pool.gd): no soldier made mid-match, and a
+# dead one comes back as a soldier just like a new one.
+func _test_pool() -> void:
+	var pool: Node = main.soldier_pool
+	check(pool.made == Cfg.MAX_ALIVE, "the soldiers were all made at load (%d made, %d reused)" % [pool.made, pool.reused])
+	var dead: Array = main.enemies.get_children().filter(func(e: Node) -> bool: return e.state == e.State.DEAD)
+	if dead.is_empty():
+		check(false, "a dead soldier to recycle")
+		return
+	main.spawn_timer.stop()
+	var s: Node = dead[0]
+	await seconds(0.6)  # High quality: its ragdoll is on by now
+	var had_ragdoll: bool = s.ragdoll != null
+	s._state_time = s.CORPSE_TIME + 0.1  # the corpse sinks away now
+	await frames(3)
+	check(is_instance_valid(s) and not s.is_inside_tree() and pool.parked() > 0, "a sunk corpse goes back to the pool")
+	check(s.get_signal_connection_list("died").is_empty() and s.find_child("Ragdoll", false, false) == null,
+			"a parked soldier has no outside connections or ragdoll (it had one: %s)" % had_ragdoll)
+	check(s._skel.get_children().filter(func(c: Node) -> bool: return c is PhysicalBoneSimulator3D).is_empty(),
+			"no physical bones left on its skeleton")
+	var made: int = pool.made
+	var old_alive: int = main._alive
+	main._to_spawn += 1
+	var t0 := Time.get_ticks_usec()
+	main.spawn_enemy()
+	var t_reuse := Time.get_ticks_usec() - t0
+	var r: Node = main.enemies.get_child(main.enemies.get_child_count() - 1)
+	check(r == s and pool.made == made, "the next spawn reuses it (no new soldier made)")
+	# A new soldier from the scene, set up the same way, for comparison.
+	t0 = Time.get_ticks_usec()
+	var fresh: Node = main.SOLDIER_SCENE.instantiate()
+	fresh.kind = "soldier"
+	fresh.alert = false
+	fresh.position = r.position
+	main.enemies.add_child(fresh)
+	print("  spawn: reused %.1f ms, new %.1f ms" % [t_reuse / 1000.0, (Time.get_ticks_usec() - t0) / 1000.0])
+	fresh.died.connect(main._on_enemy_died.bind(fresh))
+	fresh.stuck.connect(main._on_enemy_stuck.bind(fresh))
+	fresh.shot_at_player.connect(main._on_soldier_shot)
+	var random := ["_growl_timer", "_shot_cooldown", "_strafe_dir", "_percept_timer", "_wait_left", "carried",
+			"_progress_from", "_prev_yaw", "pool", "pool_key"]
+	var differ: Array[String] = []
+	for k: String in Tactical._defaults:
+		if not k in random and str(r.get(k)) != str(fresh.get(k)):
+			differ.append("%s (%s / %s)" % [k, r.get(k), fresh.get(k)])
+	for p: Array in [["hp", r.hp, fresh.hp], ["max_hp", r.max_hp, fresh.max_hp], ["state", r.state, fresh.state],
+			["awareness", r.awareness, fresh.awareness], ["transform", r.transform.basis, fresh.transform.basis],
+			["capsule", (r.collision.shape as CapsuleShape3D).height, (fresh.collision.shape as CapsuleShape3D).height],
+			["collision off", r.collision.disabled, fresh.collision.disabled], ["layer", r.collision_layer, fresh.collision_layer],
+			["avoidance", r.agent.avoidance_enabled, fresh.agent.avoidance_enabled],
+			["groups", r.is_in_group("enemies") and r.is_in_group("hears_noise"), fresh.is_in_group("enemies") and fresh.is_in_group("hears_noise")],
+			["children", r.get_child_count(), fresh.get_child_count()],
+			["died links", r.get_signal_connection_list("died").size(), fresh.get_signal_connection_list("died").size()],
+			["stuck links", r.get_signal_connection_list("stuck").size(), fresh.get_signal_connection_list("stuck").size()],
+			["tree active", r._tree.active, fresh._tree.active], ["gun shown", r._gun.visible, fresh._gun.visible],
+			["icon", [r._icon.visible, r._icon.text, r._icon.modulate], [fresh._icon.visible, fresh._icon.text, fresh._icon.modulate]],
+			["overlay", r.meshes[0].material_overlay, fresh.meshes[0].material_overlay], ["meshes", r.meshes.size(), fresh.meshes.size()]]:
+		if str(p[1]) != str(p[2]):
+			differ.append("%s (%s / %s)" % p)
+	check(differ.is_empty(), "a reused soldier starts like a new one%s" % ("" if differ.is_empty() else ": " + ", ".join(differ)))
+	var muzzle_ok: bool = r._muzzle.get_parent().visible and r._muzzle.get_parent() == r._guns[r.carried][0]
+	check(muzzle_ok and r.carried in Cfg.DROP_GUNS, "it carries the gun picked for it (%s), the muzzle on it" % r.carried)
+	await frames(30)
+	check(r.state != r.State.DEAD and r.anim_action() == fresh.anim_action() and r.anim_action() != "death"
+			and not r._tree.get("parameters/hit/active"), "its animation starts over (%s)" % r.anim_action())
+	r.take_damage(999, r.global_position + Vector3.UP, Vector3.RIGHT, false)
+	await frames(2)
+	check(r.state == r.State.DEAD and main._alive == old_alive, "it can die again and counts like any soldier")
+	fresh.queue_free()
+	await frames(2)
+	# Another graphics quality (Graphics Auto's pick): parked ones are rebuilt for it.
+	var settings := root.get_node("Settings")
+	var q0: int = settings.quality
+	var parked: int = pool.parked()
+	settings.quality = (settings.effective_quality() + 1) % 3
+	main._apply_quality()
+	await frames(parked + 3)
+	var k: String = pool.key()
+	check(parked > 0 and pool.parked() == parked and pool._parked.all(func(p: Node) -> bool: return p.pool_key == k),
+			"a quality change rebuilds the %d parked soldiers for it" % parked)
+	settings.quality = q0
+	main._apply_quality()
+	await frames(parked + 3)
 
 
 func _test_regen() -> void:

@@ -94,6 +94,12 @@ func noticed_count() -> int:
 		return is_instance_valid(g) and g.state != g.State.DEAD and g.awareness != g.Aware.UNAWARE).size()
 
 
+## A soldier's body went back to the pool (soldiers/soldier_pool.gd): it is
+## no longer this one, as if it had been freed.
+func forget(soldier: Node) -> void:
+	guards.erase(soldier)
+
+
 ## Guards still alive.
 func living_guards() -> Array[Node]:
 	return guards.filter(func(g: Node) -> bool: return is_instance_valid(g) and g.state != g.State.DEAD)
