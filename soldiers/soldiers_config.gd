@@ -49,6 +49,90 @@ const CROUCH_HEIGHT := 1.2      # m: the body's hit capsule while crouched
 ## player, preferring points the player can't see (else the farthest ones).
 const SPAWN_MIN_DISTANCE := 16.0
 
+## Entrances (Combat waves, soldiers_mode.gd _pick_entrance): spawn points
+## closer than ENTRANCE_MERGE m are one entrance. Each squad comes in at an
+## entrance SPAWN_MIN_DISTANCE m or more from the player that the player
+## can't see; entrances other squads of this wave (or the last wave) used
+## weigh less, so they come from several sides and change every wave.
+## BEHIND_CHANCE: a squad prefers a (hidden, far) entrance behind the
+## player's view direction.
+const ENTRANCE_MERGE := 7.0
+const ENTRANCE_USED_WAVE := 0.15  # weight of an entrance a squad of this wave already used
+const ENTRANCE_USED_LAST := 0.35  # ... one the last wave used
+const BEHIND_CHANCE := 0.2
+const BEHIND_DOT := -0.3          # view direction . direction to the entrance below this = behind
+
+# --- Squads (tactical_soldier.gd "Squads") -------------------------------------
+## Combat waves come in squads of SQUAD_SIZE (same entrance, side by side
+## SQUAD_SPAWN_GAP m apart); mission guards and reinforcements are paired
+## with the nearest soldier without a partner (within SQUAD_PAIR_RANGE m).
+const SQUAD_SIZE := Vector2i(2, 3)
+const SQUAD_SPAWN_GAP := 2.5
+const SQUAD_MIN_GAP := 1.5        # m at least between mates at the spawn
+const SQUAD_PAIR_RANGE := 18.0
+## Spacing: a cover point within SQUAD_SPACING m of a squad mate's (or on the
+## same object) is avoided; walking up behind a moving mate closer than
+## SQUAD_FOLLOW_GAP m it slows to SQUAD_FOLLOW_SLOW x (no single file).
+const SQUAD_SPACING := 4.0
+const SQUAD_SAME_OBJECT := 6.0    # cost added for a cover on a mate's object
+const SQUAD_FOLLOW_GAP := 2.5
+const SQUAD_FOLLOW_SLOW := 0.55
+## Chokepoints (doorways, gaps, alleys): a point on its path where walls
+## stand on both sides within CHOKE_HALF_WIDTH m, CHOKE_LOOKAHEAD m ahead,
+## with the player within CHOKE_PLAYER_RANGE m. It goes through only while a
+## mate covers (hides / peeks / fires from cover) or none is alive; else it
+## waits there (up to CHOKE_WAIT s) for one, and one goes through at a time
+## (CHOKE_PUSH_TIME s each).
+const CHOKE_HALF_WIDTH := 1.5
+const CHOKE_LOOKAHEAD := 3.5
+const CHOKE_CHECK := 0.4          # s between path scans
+const CHOKE_PLAYER_RANGE := 30.0
+const CHOKE_WAIT := 4.0
+const CHOKE_PUSH_TIME := 2.5
+
+# --- Danger zones (tactical_soldier.gd "Danger zones") --------------------------
+## Where a soldier died (or was hit DANGER_HEAVY_HITS times within
+## DANGER_HEAVY_WINDOW s), every soldier within RADIO_RANGE m marks a circle
+## of DANGER_RADIUS m for DANGER_TIME s: covers inside it are never picked,
+## crossing it costs DANGER_COST x the length inside, so paths go round it
+## (a detour waypoint DANGER_MARGIN m outside, if the way is at most
+## DANGER_DETOUR x longer), and unaware / searching soldiers don't walk into it.
+const DANGER_RADIUS := 5.0
+const DANGER_TIME := 45.0
+const DANGER_COST := 6.0
+const DANGER_MARGIN := 1.5
+const DANGER_DETOUR := 2.2
+const DANGER_MAX := 4             # zones a soldier remembers (oldest dropped)
+const DANGER_HEAVY_HITS := 2
+const DANGER_HEAVY_WINDOW := 1.5
+const DANGER_REMARK := 3.0        # s before the same soldier reports heavy fire again
+
+# --- Anti-camping (soldiers/anti_camp.gd) --------------------------------------
+## The player staying within CAMP_RADIUS m of one spot for CAMP_TIME s while
+## killing CAMP_KILLS soldiers or more from there = camping. Then: one
+## soldier suppresses the spot (stays at its cover, peeks every
+## SUPPRESS_HIDE s and fires bursts at it even without a clear view: walls
+## stop the bullets, accuracy rules unchanged), the others flank: cover
+## FLANK_ANGLE degrees or more off the line the kills came from (sides /
+## behind), and one throws a grenade at the spot (warning on the HUD; at
+## most one every GRENADE_COOLDOWN s, all soldiers together). Moving away
+## resets it all.
+const CAMP_RADIUS := 6.0
+const CAMP_TIME := 20.0
+const CAMP_KILLS := 2
+const CAMP_TICK := 0.5            # s between role / grenade decisions
+const SUPPRESS_HIDE := Vector2(0.6, 1.2)
+const FLANK_ANGLE := 70.0
+const FLANK_RANGE := 30.0         # m: cover range for flankers (wider than COVER_RANGE.y)
+const GRENADE_COOLDOWN := 15.0
+const GRENADE_FIRST := Vector2(2.0, 4.0)  # s after camping is noticed before the first one
+const GRENADE_RANGE := Vector2(6.0, 24.0) # m from the thrower to the spot
+const GRENADE_FUSE := 3.0
+const GRENADE_FLIGHT := Vector2(0.9, 1.6) # s in the air (short throws are flatter)
+const GRENADE_RADIUS := 5.0       # m: the player is hurt inside this (falls off, walls block it)
+const GRENADE_DAMAGE := 45
+const GRENADE_WARN_RANGE := 9.0   # m: a soldier's grenade this close shows the HUD warning
+
 # --- Soldier AI ---------------------------------------------------------------
 const COVER_RANGE := Vector2(6.0, 24.0)  # m from the player a cover point may be
 const COVER_BEST_DISTANCE := 12.0        # preferred distance to the player

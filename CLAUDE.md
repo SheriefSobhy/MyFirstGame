@@ -132,6 +132,22 @@ Play → choose a mode (`maps.gd` `MODES`) → choose a map. Both modes on all
   (`soldiers_demo.gd` autopilot, 75 s, FPS report in `files/soldiers_demo.txt`).
 - `test_soldiers` runs all 3 maps (`-- --map town` for one).
 
+- **Anti-camping** (numbers in `soldiers_config.gd` "Entrances", "Squads",
+  "Danger zones", "Anti-camping"; test `test_anti_camp`):
+  - Danger zones (`tactical_soldier.gd`): a death or heavy fire marks a
+    circle for every soldier within RADIO_RANGE (45 s): no cover in it,
+    `_walk_to` goes via a detour waypoint when crossing costs more
+    (`path_cost`, `_plan_detour`), sweeps / searches skip it.
+  - `soldiers/anti_camp.gd` (child of the mode, missions too): within 6 m
+    for 20 s + 2 kills = one `role` "suppress" (bursts at the spot from its
+    cover, walls stop them), the rest "flank" (cover off the kill line), a
+    grenade (`soldiers/enemy_grenade.gd`, HUD warning in
+    `damage_indicator.gd`, one per 15 s overall). Moving away resets.
+  - Waves spawn squads (`soldiers_mode.gd` `_pick_entrance`: spawn points
+    merged into entrances, hidden + far, weighted away from this / last
+    wave's, BEHIND_CHANCE behind). Mission soldiers are paired on spawn
+    (`_pair_squad`). Mates: cover SQUAD_SPACING apart, no single file, at a
+    chokepoint (`choke_at`) one goes through while a mate covers (`push_ready`).
 - **Dropped weapons** (Combat waves and missions): soldiers carry an AK, SMG
   or Assault Rifle (`soldiers_config.gd` DROP_*, unlocked ones only) and drop
   it on death (`soldiers/weapon_drop.gd`). Walking over: ammo if owned, else it
@@ -305,7 +321,7 @@ Each test is a SceneTree script that prints PASS/FAIL and exits 1 on failure:
 
 Tests: `test_progression`, `test_economy`, `test_game_loop`, `test_maps`,
 `test_weapons`, `test_perf`, `test_combat_feel`, `test_enemies`, `test_mobile`,
-`test_training`, `test_touch`, `test_soldiers`, `test_missions`, `test_drops`, `test_tps`, `test_attachments`, `test_motion`, `test_navigation` (run that one with `--fixed-fps 60`). Most accept `-- --shots <folder>`
+`test_training`, `test_touch`, `test_soldiers`, `test_missions`, `test_drops`, `test_tps`, `test_attachments`, `test_motion`, `test_anti_camp`, `test_navigation` (run that one with `--fixed-fps 60`). Most accept `-- --shots <folder>`
 (without `--headless`) to save screenshots for a visual check.
 
 - Under a tool script, `Progress` starts empty and saves to

@@ -24,6 +24,7 @@ const SoldiersDemo := preload("res://soldiers/soldiers_demo.gd")
 const WeaponDrop := preload("res://soldiers/weapon_drop.gd")
 const DropPool := preload("res://soldiers/drop_pool.gd")
 const SoldierPool := preload("res://soldiers/soldier_pool.gd")
+const AntiCamp := preload("res://soldiers/anti_camp.gd")
 const AttachmentPickup := preload("res://soldiers/attachment_pickup.gd")
 const AttCfg := preload("res://attachments_config.gd")
 const Weapons := preload("res://weapon_stats.gd")
@@ -60,6 +61,21 @@ var _crate_pending := false
 var drop_pool: DropPool
 ## Soldiers are reused, not made mid-fight (soldiers/soldier_pool.gd).
 var soldier_pool: SoldierPool
+## Camping detection and the soldiers' answer to it (soldiers/anti_camp.gd).
+var anti_camp: AntiCamp
+## Entrances (Combat waves): spawn points grouped by ENTRANCE_MERGE, built
+## once the navmesh is ready (_entrance_list).
+var entrances: Array = []
+## Every squad spawned (tests): {wave, squad, entrance, behind, positions}.
+var squad_log: Array[Dictionary] = []
+var _wave_entrances: Array[int] = []
+var _last_wave_entrances: Array[int] = []
+var _squad_left := 0      # members of the squad coming in still to spawn
+var _squad_entrance := -1
+var _squad_slot := 0
+var _squad_positions: Array[Vector3] = []
+var _squad_id := 0
+var _next_squad := 0
 
 
 func _ready() -> void:
@@ -83,6 +99,10 @@ func _ready() -> void:
 	soldier_pool.guns = Cfg.DROP_GUNS.keys()
 	add_child(soldier_pool)
 	soldier_pool.fill(Cfg.MAX_ALIVE)
+	anti_camp = AntiCamp.new()
+	anti_camp.name = "AntiCamp"
+	anti_camp.mode = self
+	add_child(anti_camp)
 	super._ready()
 	distant_fire = AudioStreamPlayer.new()
 	distant_fire.name = "DistantFire"
@@ -148,6 +168,9 @@ func start_wave(n: int) -> void:
 	for i in soldiers_in_wave(n):
 		_spawn_queue.append("soldier")
 	_to_spawn = _spawn_queue.size()
+	_last_wave_entrances = _wave_entrances
+	_wave_entrances = []
+	_squad_left = 0
 	hud.show_banner("Wave %d" % n, "%d soldiers" % _to_spawn)
 	hud.set_wave(wave, _to_spawn + _alive)
 	spawn_timer.start()
@@ -159,6 +182,15 @@ func start_wave(n: int) -> void:
 		request_crate()
 
 
+# A squad comes in together: the rest of it in the same tick while there is room.
+func _on_spawn_tick() -> void:
+	super._on_spawn_tick()
+	while _squad_left > 0 and _to_spawn > 0 and enemies.get_child_count() < max_enemies:
+		spawn_enemy()
+
+
+## One soldier of the current squad (a new squad, with its entrance, when
+## the last one is complete): side by side at the entrance.
 func spawn_enemy() -> void:
 	var soldier := soldier_pool.take()
 	soldier.kind = "soldier"
@@ -166,18 +198,171 @@ func spawn_enemy() -> void:
 	if not _spawn_queue.is_empty():
 		_spawn_queue.pop_front()
 	var layer := EnemyTypes.nav_layer(soldier.kind)
-	var point: Node3D = _pick_spawn_point(layer)
-	var offset := Vector3(randf_range(-SPAWN_SPREAD, SPAWN_SPREAD), 0.0, randf_range(-SPAWN_SPREAD, SPAWN_SPREAD))
-	var pos := _on_navmesh(point.global_position + offset, layer)
-	if off_navmesh(pos, layer) > SPAWN_OFF_MESH:
-		pos = _on_navmesh(point.global_position, layer)
+	if _squad_left <= 0 or not _entrance_ok(_squad_entrance, layer):
+		if _squad_left <= 0:
+			_start_squad()
+		_squad_entrance = _pick_entrance(layer)
+		_squad_positions.clear()
+		_wave_entrances.append(_squad_entrance)
+		squad_log.append({"wave": wave, "squad": _squad_id, "entrance": _squad_entrance,
+				"behind": _is_behind(_entrance_center(_squad_entrance)), "positions": []})
+	var pos := _squad_spawn_pos(_squad_entrance, _squad_slot, layer)
+	_squad_slot += 1
+	_squad_left -= 1
+	soldier.squad_id = _squad_id
 	soldier.position = pos
+	if not squad_log.is_empty():
+		squad_log[-1].positions.append(pos)
 	soldier.died.connect(_on_enemy_died.bind(soldier))
 	soldier.stuck.connect(_on_enemy_stuck.bind(soldier))
 	soldier.shot_at_player.connect(_on_soldier_shot)
 	enemies.add_child(soldier)
 	_to_spawn -= 1
 	_alive += 1
+
+
+# SQUAD_SIZE soldiers (never one left over on its own if it can be helped).
+func _start_squad() -> void:
+	_next_squad += 1
+	_squad_id = _next_squad
+	_squad_slot = 0
+	var size := mini(randi_range(Cfg.SQUAD_SIZE.x, Cfg.SQUAD_SIZE.y), _to_spawn)
+	if _to_spawn - size == 1:
+		size = size + 1 if size < Cfg.SQUAD_SIZE.y else size - 1
+	_squad_left = maxi(size, 1)
+
+
+## The entrances: usable spawn points closer than ENTRANCE_MERGE m together
+## are one (a list of Arrays of points). Empty until the navmesh is ready.
+func _entrance_list(layer: int) -> Array:
+	if not entrances.is_empty() or not navmesh_ready():
+		return entrances
+	for p: Node3D in _spawn_points_for(layer):
+		var joined := false
+		for e: Array in entrances:
+			for q: Node3D in e:
+				if q.global_position.distance_to(p.global_position) < Cfg.ENTRANCE_MERGE:
+					joined = true
+					break
+			if joined:
+				e.append(p)
+				break
+		if not joined:
+			entrances.append([p])
+	return entrances
+
+
+func _entrance_center(i: int) -> Vector3:
+	if i < 0 or i >= entrances.size():
+		return player.global_position
+	var sum := Vector3.ZERO
+	for p: Node3D in entrances[i]:
+		sum += p.global_position
+	return sum / float(entrances[i].size())
+
+
+# Behind the player's view direction (flat).
+func _is_behind(pos: Vector3) -> bool:
+	var cam := get_viewport().get_camera_3d()
+	var fwd := -cam.global_basis.z if cam else -player.global_basis.z
+	fwd.y = 0.0
+	var to := pos - player.global_position
+	to.y = 0.0
+	return fwd.normalized().dot(to.normalized()) < Cfg.BEHIND_DOT
+
+
+# Every point of the entrance SPAWN_MIN_DISTANCE m or more away and hidden
+# from the player's eyes (whichever way they look: never in sight).
+func _entrance_ok(i: int, _layer: int) -> bool:
+	if i < 0 or i >= entrances.size():
+		return false
+	var space := get_world_3d().direct_space_state
+	var eye := player.global_position + Vector3.UP * 1.6
+	var exclude: Array[RID] = [player.get_rid()]
+	for p: Node3D in entrances[i]:
+		if p.global_position.distance_to(player.global_position) < Cfg.SPAWN_MIN_DISTANCE:
+			return false
+		var q := PhysicsRayQueryParameters3D.create(eye, p.global_position + Vector3.UP * 1.5, 1, exclude)
+		q.collide_with_bodies = true
+		var hit := space.intersect_ray(q)
+		if hit.is_empty() or hit.collider is CharacterBody3D:
+			return false
+	return true
+
+
+## The entrance for a new squad: far and hidden (_entrance_ok); weighted
+## away from the ones this wave's other squads and the last wave used; now
+## and then (BEHIND_CHANCE) one behind the player, otherwise not behind.
+## None: the old spawn point choice (_pick_spawn_point), as an entrance.
+func _pick_entrance(layer: int) -> int:
+	var list := _entrance_list(layer)
+	var options: Array = []  # [weight, index, behind]
+	for i in list.size():
+		if not _entrance_ok(i, layer):
+			continue
+		var w := 1.0
+		for used: int in _wave_entrances:
+			if used == i:
+				w *= Cfg.ENTRANCE_USED_WAVE
+		if i in _last_wave_entrances:
+			w *= Cfg.ENTRANCE_USED_LAST
+		options.append([w, i, _is_behind(_entrance_center(i))])
+	if options.is_empty():
+		var point: Node3D = _pick_spawn_point(layer)
+		for i in list.size():
+			if point in list[i]:
+				return i
+		return -1
+	var want_behind := randf() < Cfg.BEHIND_CHANCE
+	var pick := options.filter(func(o: Array) -> bool: return o[2] == want_behind)
+	if pick.is_empty():
+		pick = options
+	var total := 0.0
+	for o: Array in pick:
+		total += o[0]
+	var r := randf() * total
+	for o: Array in pick:
+		r -= o[0]
+		if r <= 0.0:
+			return o[1]
+	return pick[-1][1]
+
+
+# Squad member `slot` at entrance `i`: beside the squad's first one, across
+# the way to the player (SQUAD_SPAWN_GAP m steps, then the entrance's other
+# points), on the navmesh, SQUAD_MIN_GAP m or more from the mates placed
+# already and no nearer the player than SPAWN_MIN_DISTANCE.
+func _squad_spawn_pos(i: int, slot: int, layer: int) -> Vector3:
+	if slot == 0:
+		_squad_positions.clear()
+	var pts: Array = entrances[i] if i >= 0 and i < entrances.size() else [_pick_spawn_point(layer)]
+	var base: Vector3 = _squad_positions[0] if not _squad_positions.is_empty() \
+			else (pts.pick_random() as Node3D).global_position
+	var to := player.global_position - base
+	to.y = 0.0
+	var side := Vector3(-to.z, 0.0, to.x).normalized() if to.length_squared() > 0.01 else Vector3.RIGHT
+	var tries: Array[Vector3] = []
+	for k: float in [0.0, 1.0, -1.0, 2.0, -2.0, 0.6, -0.6]:
+		tries.append(base + side * k * Cfg.SQUAD_SPAWN_GAP)
+	for p: Node3D in pts:
+		tries.append(p.global_position)
+	var fallback := Vector3.INF
+	for t in tries:
+		var pos := _on_navmesh(t, layer)
+		if off_navmesh(pos, layer) > SPAWN_OFF_MESH or pos.distance_to(player.global_position) < Cfg.SPAWN_MIN_DISTANCE:
+			continue
+		if fallback == Vector3.INF:
+			fallback = pos
+		var clear := true
+		for q in _squad_positions:
+			var d := Vector2(q.x - pos.x, q.z - pos.z).length()
+			clear = clear and d >= Cfg.SQUAD_MIN_GAP and d <= Cfg.SQUAD_SPAWN_GAP * 4.0
+		if clear:
+			_squad_positions.append(pos)
+			return pos
+	var pos := fallback if fallback != Vector3.INF else _on_navmesh(base, layer)
+	_squad_positions.append(pos)
+	return pos
 
 
 # Soldiers come in far from the player: spawn points SPAWN_MIN_DISTANCE m
@@ -419,6 +604,37 @@ func _arm_soldier(node: Node) -> void:
 		return
 	node.carried = pick_gun()
 	node.died.connect(_drop_weapon.bind(node), CONNECT_ONE_SHOT)
+	if "squad_id" in node:
+		node.died.connect(func() -> void: anti_camp.on_kill(node), CONNECT_ONE_SHOT)
+		if node.squad_id == 0:
+			_pair_squad(node)
+
+
+## A soldier that didn't come in with a squad (mission guards and
+## reinforcements): paired with the nearest one without a partner within
+## SQUAD_PAIR_RANGE m.
+func _pair_squad(node: Node3D) -> void:
+	var counts := {}
+	for e: Node in enemies.get_children():
+		if e != node and "squad_id" in e and e.state != e.State.DEAD and e.squad_id != 0:
+			counts[e.squad_id] = counts.get(e.squad_id, 0) + 1
+	var best: Node3D = null
+	var best_d := Cfg.SQUAD_PAIR_RANGE
+	for e: Node in enemies.get_children():
+		if e == node or not "squad_id" in e or e.state == e.State.DEAD or e.flee_to != Vector3.INF:
+			continue
+		if e.squad_id != 0 and counts.get(e.squad_id, 0) >= 2:
+			continue
+		var d: float = (e as Node3D).position.distance_to(node.position)
+		if d < best_d:
+			best_d = d
+			best = e
+	if best == null:
+		return
+	if best.squad_id == 0:
+		_next_squad += 1
+		best.squad_id = _next_squad
+	node.squad_id = best.squad_id
 
 
 ## One of Cfg.DROP_GUNS, by weight, among the unlocked ones.

@@ -62,6 +62,7 @@ const ProLoco := preload("res://anim/pro_locomotion.gd")
 const SoldierMotion := preload("res://anim/soldier_motion.gd")
 const Ragdoll := preload("res://anim/ragdoll.gd")
 const FootIK := preload("res://anim/foot_ik.gd")
+const EnemyGrenade := preload("res://soldiers/enemy_grenade.gd")
 const LOCO_GAITS := ["walk", "run", "sprint"]
 const DEATHS := ["death_front", "death_back", "death_right", "death_left", "death_head_front",
 		"death_head_back", "death_crouch_head"]
@@ -221,6 +222,32 @@ var _built := {}
 ## gun (enemy.gd CARRIED_MODELS) -> [rifle, muzzle, pivot scale]: the models
 ## mounted in its hand so far; the carried one shows.
 var _guns := {}
+
+## Squads (see "Squads" below): soldiers with the same id (0 = none).
+var squad_id := 0
+## Anti-camping (soldiers/anti_camp.gd): "" / "suppress" / "flank", the line
+## the player's kills came from (flat unit vector from the spot, or ZERO)
+## and the camping spot.
+var role := ""
+var flank_axis := Vector3.ZERO
+var camp_spot := Vector3.INF
+## For tests: grenades thrown, times it waited at a chokepoint for a mate.
+var grenades_thrown := 0
+var choke_waits := 0
+# Danger zones it knows: {pos, left (s)}; a change bumps _danger_rev.
+var _danger: Array[Dictionary] = []
+var _danger_rev := 0
+var _detour := Vector3.INF       # waypoint round a danger zone (INF = none)
+var _detour_for := Vector3.INF   # the target it was planned for
+var _detour_rev := -1
+var _detour_timer := 0.0
+var _hit_times: Array[float] = []
+var _heavy_left := 0.0
+# Chokepoints.
+var _choke := Vector3.INF        # the narrow spot ahead on its path
+var _choke_timer := 0.0
+var _choke_wait := 0.0           # s waited at it so far
+var _pushing_left := 0.0         # s left going through one
 
 
 func _ready() -> void:
@@ -613,6 +640,9 @@ func _perceive(delta: float) -> void:
 	_heard_shot_time += delta
 	_mode_time += delta
 	_radio_cooldown -= delta
+	_heavy_left -= delta
+	if not _danger.is_empty():
+		_age_danger(delta)
 	if _radio_left > 0.0:
 		_radio_left -= delta
 		if _radio_left <= 0.0:
@@ -870,9 +900,15 @@ func _patrol_move(delta: float) -> void:
 		else:
 			_walk_to(point, delta, Cfg.PATROL_SPEED)
 		return
-	# The sweep.
-	if _goal == Vector3.INF or _mode_time > 15.0:
+	# The sweep (never into a danger zone).
+	if _goal == Vector3.INF or _mode_time > 15.0 or in_danger(_goal):
 		_goal = _guess_player_area()
+		for i in 3:
+			if not in_danger(_goal):
+				break
+			_goal = _guess_player_area()
+		if in_danger(_goal):
+			_goal = Vector3.INF
 		_mode_time = 0.0
 	if _wait_left > 0.0:
 		_stop()
@@ -971,6 +1007,8 @@ func _search_move(delta: float) -> void:
 		_look_around(delta)
 		return
 	if _goal == Vector3.INF:
+		while not _search_points.is_empty() and in_danger(_search_points[0]):
+			_search_points.pop_front()  # where a squad mate died: not there
 		if _search_points.is_empty():
 			_stop()
 			_look_around(delta)
@@ -1128,6 +1166,8 @@ func _soldier_move(delta: float) -> void:
 				_start_hide()
 			elif _tac_time > 12.0 or _player_too_close():
 				_go(Tac.FIND)
+			elif _hold_at_choke(delta):
+				pass  # waiting at a doorway for a squad mate to cover it
 			else:
 				_strafe = _should_strafe(cover.pos, delta)
 				_walk_to(cover.pos, delta, Cfg.STRAFE_SPEED if _strafe else Cfg.RUN_SPEED)
@@ -1152,6 +1192,12 @@ func _soldier_move(delta: float) -> void:
 			if _arrived(cover.peek):
 				_stop()
 				_face_player(delta)
+				if role == "suppress" and _tac_time > 0.35 and camp_spot != Vector3.INF \
+						and _clear_view_to(camp_spot + Vector3.UP * 2.0):
+					# Suppressing a camper: a burst at the spot even without a
+					# clear view (walls stop the bullets; same accuracy).
+					_set_state(State.AIM)
+					return
 				if _tac_time > Cfg.PEEK_WAIT:
 					# No view from here: remember it and go to another cover.
 					_no_view.append({"cover": cover, "player": _player.global_position})
@@ -1211,7 +1257,8 @@ func _go(t: Tac) -> void:
 
 func _start_hide() -> void:
 	_go(Tac.HIDE)
-	_hide_left = randf_range(Cfg.HIDE_TIME.x, Cfg.HIDE_TIME.y)
+	var t: Vector2 = Cfg.SUPPRESS_HIDE if role == "suppress" else Cfg.HIDE_TIME
+	_hide_left = randf_range(t.x, t.y)
 	_check_timer = Cfg.FLANK_CHECK
 
 
@@ -1231,11 +1278,39 @@ func _cover_points() -> Array:
 
 
 ## Picks the cover point: free, in range, on the far side of its object from
-## the player (cheap checks first), then by distance; the best few get two
-## rays (hidden from the player at the point, a view from its peek spot).
-## Hidden-but-no-view (tall cover only) is kept as a fallback. Nothing found: fight in the open.
+## the player (cheap checks first), not in a danger zone nor next to a squad
+## mate's cover, then by distance (crossing a danger zone costs extra); the
+## best few get two rays (hidden from the player at the point, a view from
+## its peek spot). Hidden-but-no-view (tall cover only) is kept as a
+## fallback. A flanker (anti-camping) tries cover off to the side of /
+## behind the camping spot first. Nothing found: fight in the open.
 func _find_cover() -> void:
+	var chosen: Dictionary = {}
+	if role == "flank" and flank_axis != Vector3.ZERO:
+		chosen = _pick_cover(_cover_candidates(true))
+	if chosen.is_empty():
+		chosen = _pick_cover(_cover_candidates(false))
+	if chosen.is_empty():
+		_go(Tac.OPEN)
+		return
+	_release_cover()
+	cover = chosen
+	cover.owner = self
+	_peeks_left = randi_range(Cfg.PEEKS_PER_COVER.x, Cfg.PEEKS_PER_COVER.y)
+	_go(Tac.MOVE)
+
+
+# [cost, cover point] for every usable point, cheapest first. flank: only
+# points off the line the camper's kills came from, up to FLANK_RANGE m.
+func _cover_candidates(flank: bool) -> Array:
 	var player_pos := _player.global_position
+	var mate_covers: Array[Dictionary] = []
+	for m: Node in mates():
+		var mc: Dictionary = m.cover
+		if not mc.is_empty() and mc.owner == m:
+			mate_covers.append(mc)
+	var far := Cfg.FLANK_RANGE if flank else Cfg.COVER_RANGE.y
+	var flank_cos := cos(deg_to_rad(Cfg.FLANK_ANGLE))
 	var candidates: Array = []
 	for c: Dictionary in _cover_points():
 		var owner_node: Variant = c.owner
@@ -1244,16 +1319,35 @@ func _find_cover() -> void:
 		if _gave_no_view(c):
 			continue
 		var d := _flat_distance(c.pos, player_pos)
-		if d < maxf(Cfg.COVER_RANGE.x, Cfg.TOO_CLOSE + 0.5) or d > Cfg.COVER_RANGE.y:
+		if d < maxf(Cfg.COVER_RANGE.x, Cfg.TOO_CLOSE + 0.5) or d > far:
 			continue
 		var to_player := Vector3(player_pos.x - c.pos.x, 0.0, player_pos.z - c.pos.z).normalized()
 		if (c.normal as Vector3).dot(to_player) > -0.2:
 			continue  # the player is on this side of the object
+		if in_danger(c.pos):
+			continue
+		if flank and flank_axis.dot(-to_player) > flank_cos:
+			continue  # on the line the kills came from
 		var cost := _flat_distance(global_position, c.pos) + 0.6 * absf(d - Cfg.COVER_BEST_DISTANCE)
+		var next_to_mate := false
+		for mc in mate_covers:
+			if _flat_distance(mc.pos, c.pos) < Cfg.SQUAD_SPACING:
+				next_to_mate = true
+			elif mc.object == c.object:
+				cost += Cfg.SQUAD_SAME_OBJECT
+		if next_to_mate:
+			continue
+		if not _danger.is_empty():
+			cost += Cfg.DANGER_COST * danger_length(global_position, c.pos)
 		candidates.append([cost, c])
 	candidates.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	return candidates
+
+
+# The first candidate that hides it and has a view from its peek spot (a
+# hidden tall one without a view as the fallback), within the ray budget.
+func _pick_cover(candidates: Array) -> Dictionary:
 	var rays := 0
-	var chosen: Dictionary = {}
 	var fallback: Dictionary = {}
 	for entry: Array in candidates:
 		if rays + 2 > Cfg.COVER_RAY_BUDGET:
@@ -1264,20 +1358,10 @@ func _find_cover() -> void:
 			continue
 		rays += 1
 		if _clear_view_from(c.peek):
-			chosen = c
-			break
+			return c
 		if fallback.is_empty() and not c.get("low", false):  # low cover without a view is useless
 			fallback = c
-	if chosen.is_empty():
-		chosen = fallback
-	if chosen.is_empty():
-		_go(Tac.OPEN)
-		return
-	_release_cover()
-	cover = chosen
-	cover.owner = self
-	_peeks_left = randi_range(Cfg.PEEKS_PER_COVER.x, Cfg.PEEKS_PER_COVER.y)
-	_go(Tac.MOVE)
+	return fallback
 
 
 # True if peeking from `c` showed nothing and the player hasn't moved
@@ -1309,6 +1393,387 @@ func _release_cover() -> void:
 	if not cover.is_empty() and cover.owner == self:
 		cover.owner = null
 	cover = {}
+
+
+# --- Danger zones -----------------------------------------------------------------
+# Where a soldier died or was hit hard, the soldiers within radio range keep
+# away for DANGER_TIME s: no cover in it, paths round it (a detour waypoint
+# when crossing it costs more than going round), sweeps / searches skip it.
+
+## The squad within radio range of this soldier marks `pos` as dangerous.
+func report_danger(pos: Vector3) -> void:
+	for e in get_tree().get_nodes_in_group("hears_noise"):
+		if e.has_method("mark_danger") and is_instance_valid(e) \
+				and (e as Node3D).global_position.distance_to(global_position) <= Cfg.RADIO_RANGE:
+			e.mark_danger(pos)
+
+
+## A danger zone round `pos` (refreshed if it knows one there already).
+func mark_danger(pos: Vector3) -> void:
+	if state == State.DEAD:
+		return
+	for z: Dictionary in _danger:
+		if _flat_distance(z.pos, pos) < Cfg.DANGER_RADIUS * 0.5:
+			z.left = Cfg.DANGER_TIME
+			return
+	_danger.append({"pos": pos, "left": Cfg.DANGER_TIME})
+	if _danger.size() > Cfg.DANGER_MAX:
+		_danger.pop_front()
+	_danger_rev += 1
+	# On its way into it, or hiding in it: another cover.
+	if awareness == Aware.COMBAT and not cover.is_empty() and (tac == Tac.MOVE or tac == Tac.HIDE) \
+			and in_danger(cover.pos):
+		_go(Tac.FIND)
+
+
+## The danger zones it knows (centres, for tests).
+func danger_zones() -> Array[Vector3]:
+	var list: Array[Vector3] = []
+	for z: Dictionary in _danger:
+		list.append(z.pos)
+	return list
+
+
+func in_danger(pos: Vector3) -> bool:
+	if pos == Vector3.INF:
+		return false
+	for z: Dictionary in _danger:
+		if _flat_distance(z.pos, pos) < Cfg.DANGER_RADIUS:
+			return true
+	return false
+
+
+func _age_danger(delta: float) -> void:
+	var n := _danger.size()
+	for z: Dictionary in _danger:
+		z.left -= delta
+	_danger = _danger.filter(func(z: Dictionary) -> bool: return z.left > 0.0)
+	if _danger.size() != n:
+		_danger_rev += 1
+
+
+## Metres of the straight line a -> b inside its danger zones.
+func danger_length(a: Vector3, b: Vector3) -> float:
+	var total := 0.0
+	for z: Dictionary in _danger:
+		total += _inside_circle(a, b, z.pos, Cfg.DANGER_RADIUS)
+	return total
+
+
+## Metres of `path` inside its danger zones.
+func path_danger(path: PackedVector3Array) -> float:
+	var total := 0.0
+	for i in range(1, path.size()):
+		total += danger_length(path[i - 1], path[i])
+	return total
+
+
+## The cost of walking from `from` to `to` on its navmesh: the length, plus
+## DANGER_COST x the part inside danger zones (INF = no path).
+func path_cost(from: Vector3, to: Vector3) -> float:
+	var path := NavigationServer3D.map_get_path(get_world_3d().navigation_map, from, to, true, agent.navigation_layers)
+	if path.is_empty():
+		return INF
+	return _path_length(path) + Cfg.DANGER_COST * path_danger(path)
+
+
+# Flat length of the segment a-b inside the circle (c, r).
+static func _inside_circle(a: Vector3, b: Vector3, c: Vector3, r: float) -> float:
+	var d := Vector2(b.x - a.x, b.z - a.z)
+	var f := Vector2(a.x - c.x, a.z - c.z)
+	var qa := d.dot(d)
+	if qa < 1e-6:
+		return 0.0
+	var qb := 2.0 * f.dot(d)
+	var qc := f.dot(f) - r * r
+	var disc := qb * qb - 4.0 * qa * qc
+	if disc <= 0.0:
+		return 0.0
+	var s := sqrt(disc)
+	var t1 := clampf((-qb - s) / (2.0 * qa), 0.0, 1.0)
+	var t2 := clampf((-qb + s) / (2.0 * qa), 0.0, 1.0)
+	return maxf(t2 - t1, 0.0) * sqrt(qa)
+
+
+static func _path_length(path: PackedVector3Array) -> float:
+	var length := 0.0
+	for i in range(1, path.size()):
+		length += path[i - 1].distance_to(path[i])
+	return length
+
+
+# Where to walk for `target`: a detour waypoint while the way there crosses
+# a danger zone and going round is cheaper, else the target itself.
+func _safe_target(target: Vector3) -> Vector3:
+	if _danger.is_empty() or not _navmesh_ready():
+		return target
+	_detour_timer -= get_physics_process_delta_time()
+	if _flat_distance(target, _detour_for) > 1.0 or _detour_rev != _danger_rev or _detour_timer <= 0.0:
+		_detour_for = target
+		_detour_rev = _danger_rev
+		_detour_timer = 2.0
+		_detour = _plan_detour(global_position, target)
+	if _detour != Vector3.INF:
+		if _flat_distance(global_position, _detour) < 1.2:
+			_detour = Vector3.INF  # round it: on to the target (re-planned in 2 s)
+		else:
+			return _detour
+	return target
+
+
+## The detour waypoint for walking from `from` to `to` (INF = the direct way
+## is fine): the point round the zone the direct path crosses most, outside
+## it, that makes the cheapest way, if cheaper than the direct one and at
+## most DANGER_DETOUR x longer.
+func _plan_detour(from: Vector3, to: Vector3) -> Vector3:
+	var map := get_world_3d().navigation_map
+	var layers := agent.navigation_layers
+	var direct := NavigationServer3D.map_get_path(map, from, to, true, layers)
+	if direct.is_empty():
+		return Vector3.INF
+	var inside := path_danger(direct)
+	if inside < 0.3:
+		return Vector3.INF
+	var length := _path_length(direct)
+	var zone := Vector3.INF
+	var most := 0.0
+	for z: Dictionary in _danger:
+		var part := 0.0
+		for i in range(1, direct.size()):
+			part += _inside_circle(direct[i - 1], direct[i], z.pos, Cfg.DANGER_RADIUS)
+		if part > most:
+			most = part
+			zone = z.pos
+	var best := Vector3.INF
+	var best_cost := length + Cfg.DANGER_COST * inside - 0.5
+	var r := Cfg.DANGER_RADIUS + Cfg.DANGER_MARGIN
+	for k in 8:
+		var a := TAU * k / 8.0
+		var want := zone + Vector3(cos(a), 0.0, sin(a)) * r
+		var w := NavigationServer3D.map_get_closest_point(map, want)
+		if _flat_distance(w, want) > 1.5 or in_danger(w):
+			continue
+		var p1 := NavigationServer3D.map_get_path(map, from, w, true, layers)
+		var p2 := NavigationServer3D.map_get_path(map, w, to, true, layers)
+		if p1.is_empty() or p2.is_empty() or _flat_distance(p1[p1.size() - 1], w) > 0.5:
+			continue
+		var way := _path_length(p1) + _path_length(p2)
+		if way > length * Cfg.DANGER_DETOUR + 4.0:
+			continue
+		var through := path_danger(p1) + path_danger(p2)
+		if through > inside * 0.3:
+			continue  # the far side of the zone, reached through it: no detour
+		var cost := way + Cfg.DANGER_COST * through
+		if cost < best_cost:
+			best_cost = cost
+			best = w
+	return best
+
+
+## Every walk goes round the danger zones it knows (not the Commander's run
+## for his car), and doesn't tread on a squad mate's heels.
+func _walk_to(target: Vector3, delta: float, speed_mult := 1.0) -> void:
+	if flee_to == Vector3.INF:
+		target = _safe_target(target)
+		speed_mult *= _spacing_factor()
+	super._walk_to(target, delta, speed_mult)
+
+
+## The detour waypoint it is walking to (INF = none; tests).
+func detour_point() -> Vector3:
+	return _detour
+
+
+# --- Squads -------------------------------------------------------------------------
+# Combat waves come in squads (soldiers_mode.gd); mission soldiers are paired
+# when they spawn. Mates keep apart (cover SQUAD_SPACING m apart, no walking
+# on each other's heels), and at a chokepoint towards the player one goes
+# through while a mate covers.
+
+## Its living squad mates.
+func mates() -> Array:
+	var list: Array = []
+	if squad_id == 0:
+		return list
+	for e in get_tree().get_nodes_in_group("hears_noise"):
+		if e != self and e.get("squad_id") == squad_id and e.state != State.DEAD:
+			list.append(e)
+	return list
+
+
+# Slower right behind a mate walking the same way (no single file).
+func _spacing_factor() -> float:
+	if squad_id == 0:
+		return 1.0
+	var fwd := Vector3(velocity.x, 0.0, velocity.z)
+	if fwd.length_squared() < 0.25:
+		fwd = -global_basis.z
+		fwd.y = 0.0
+	fwd = fwd.normalized()
+	for m: Node3D in mates():
+		var mv: Vector3 = m.velocity
+		if Vector2(mv.x, mv.z).length() < 0.5:
+			continue
+		var to := m.global_position - global_position
+		to.y = 0.0
+		var d := to.length()
+		if d > 0.01 and d < Cfg.SQUAD_FOLLOW_GAP and fwd.dot(to / d) > 0.6:
+			return Cfg.SQUAD_FOLLOW_SLOW
+	return 1.0
+
+
+## True if `pos` is a narrow spot for walking along `dir`: walls on both
+## sides within CHOKE_HALF_WIDTH m (a doorway, a gap, an alley).
+func choke_at(pos: Vector3, dir: Vector3, exclude: Array[RID] = []) -> bool:
+	var side := Vector3(-dir.z, 0.0, dir.x).normalized()
+	var from := pos + Vector3.UP * 1.0
+	var space := get_world_3d().direct_space_state
+	for s: float in [1.0, -1.0]:
+		var q := PhysicsRayQueryParameters3D.create(from, from + side * s * Cfg.CHOKE_HALF_WIDTH, 1, exclude)
+		if space.intersect_ray(q).is_empty():
+			return false
+	return true
+
+
+# The first narrow spot on its path, 0.75..CHOKE_LOOKAHEAD m ahead (INF = none).
+func _choke_ahead() -> Vector3:
+	var path := agent.get_current_navigation_path()
+	if path.is_empty():
+		return Vector3.INF
+	var exclude := _sight_exclusions()
+	var prev := global_position
+	var walked := 0.0
+	var next_sample := 0.75
+	for k in range(agent.get_current_navigation_path_index(), path.size()):
+		var p := path[k]
+		var seg := Vector3(p.x - prev.x, 0.0, p.z - prev.z)
+		var length := seg.length()
+		if length < 0.01:
+			continue
+		var dir := seg / length
+		while next_sample <= walked + length:
+			if next_sample > Cfg.CHOKE_LOOKAHEAD:
+				return Vector3.INF
+			var at := prev + dir * (next_sample - walked)
+			if choke_at(at, dir, exclude):
+				return at
+			next_sample += 0.75
+		walked += length
+		prev = p
+	return Vector3.INF
+
+
+## True if it may go through a chokepoint now: no mate alive, or one covers
+## (behind cover, peeking or firing, or waiting at a chokepoint of its own
+## with the right of way given to this one), and none is going through one.
+func push_ready() -> bool:
+	var list := mates()
+	if list.is_empty():
+		return true
+	for m: Node in list:
+		if m._pushing_left > 0.0:
+			return false
+	for m: Node in list:
+		if m.awareness != Aware.COMBAT:
+			continue
+		if m.state == State.AIM or m.tac == Tac.HIDE or m.tac == Tac.PEEK:
+			return true
+		if m._choke_wait > 0.0 and get_instance_id() < m.get_instance_id():
+			return true
+	return false
+
+
+## True while it is waiting at a chokepoint (tests).
+func is_holding_choke() -> bool:
+	return _choke_wait > 0.0 and _choke != Vector3.INF
+
+
+# Tac.MOVE: a chokepoint ahead and the player within CHOKE_PLAYER_RANGE m:
+# wait (facing the player) until push_ready() or CHOKE_WAIT s, then go
+# through (CHOKE_PUSH_TIME s without checking). True while waiting.
+func _hold_at_choke(delta: float) -> bool:
+	if squad_id == 0:
+		return false
+	if _pushing_left > 0.0:
+		_pushing_left -= delta
+		return false
+	_choke_timer -= delta
+	if _choke_timer <= 0.0:
+		_choke_timer = Cfg.CHOKE_CHECK
+		_choke = _choke_ahead() if _flat_distance_to_player() < Cfg.CHOKE_PLAYER_RANGE else Vector3.INF
+	if _choke == Vector3.INF:
+		_choke_wait = 0.0
+		return false
+	if _choke_wait >= Cfg.CHOKE_WAIT or push_ready():
+		_pushing_left = Cfg.CHOKE_PUSH_TIME
+		_choke_wait = 0.0
+		_choke = Vector3.INF
+		return false
+	if _choke_wait == 0.0:
+		choke_waits += 1
+	_choke_wait += delta
+	_tac_time -= delta  # waiting doesn't count towards giving up on the cover
+	_stop()
+	_face_player(delta)
+	if _check_timer <= 0.0:
+		_check_timer = 0.25
+		if _shot_cooldown <= 0.0 and can_see_player():
+			_set_state(State.AIM)  # the player shows: fire from here
+	_shot_cooldown -= delta
+	return true
+
+
+# --- Anti-camping (soldiers/anti_camp.gd) -------------------------------------------
+
+## Its anti-camping role: "suppress", "flank" or "" (none); `axis` = where
+## the player's kills came from (flat, from the spot), `spot` = the camping
+## spot. A new flanker looks for flanking cover at once.
+func set_role(r: String, axis := Vector3.ZERO, spot := Vector3.INF) -> void:
+	var changed := r != role
+	role = r
+	flank_axis = axis
+	camp_spot = spot
+	if changed and r == "flank" and state != State.DEAD and awareness == Aware.COMBAT \
+			and push_spot == Vector3.INF and flee_to == Vector3.INF and tac != Tac.FIND:
+		_go(Tac.FIND)
+
+
+## True if it could lob a grenade at `spot` now: in combat, not busy firing,
+## GRENADE_RANGE m away, a clear line to a point above it.
+func can_throw_at(spot: Vector3) -> bool:
+	if state != State.CHASE or awareness != Aware.COMBAT or not _player_alive():
+		return false
+	var d := _flat_distance(global_position, spot)
+	if d < Cfg.GRENADE_RANGE.x or d > Cfg.GRENADE_RANGE.y:
+		return false
+	return _clear_view_to(spot + Vector3.UP * 2.5) or _clear_view_to(spot + Vector3.UP * 1.2)
+
+
+## Throws a grenade that lands at `spot` (anti_camp.gd decides when). A radio
+## blip goes with it.
+func throw_grenade(spot: Vector3) -> bool:
+	var main := get_tree().current_scene
+	if main == null or state == State.DEAD:
+		return false
+	var to := spot - global_position
+	to.y = 0.0
+	var from: Vector3 = global_position + Vector3.UP * stats.height * 0.9 + to.normalized() * 0.45
+	var flight := lerpf(Cfg.GRENADE_FLIGHT.x, Cfg.GRENADE_FLIGHT.y,
+			clampf(to.length() / Cfg.GRENADE_RANGE.y, 0.0, 1.0))
+	var g := EnemyGrenade.new()
+	g.thrower = self
+	g.victim = _player
+	g.position = from
+	g.linear_velocity = EnemyGrenade.launch_velocity(from, spot + Vector3.UP * 0.1, flight,
+			ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
+	main.add_child(g)
+	grenades_thrown += 1
+	rotation.y = atan2(-to.x, -to.z)
+	_prev_yaw = rotation.y
+	growl_player.play()
+	if _tree:
+		_tree.set(P_FIRE, AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+	return true
 
 
 # --- Turning --------------------------------------------------------------------
@@ -1798,6 +2263,8 @@ func _end_burst() -> void:
 	if tac == Tac.OPEN:
 		return
 	_peeks_left -= 1
+	if role == "suppress":
+		_peeks_left = maxi(_peeks_left, 1)  # keeps the spot under fire from this cover
 	_go(Tac.RETURN if not cover.is_empty() and _peeks_left > 0 else Tac.FIND)
 
 
@@ -1883,6 +2350,13 @@ func take_damage(amount: int, hit_position := Vector3.ZERO, hit_normal := Vector
 	super.take_damage(amount, hit_position, hit_normal, headshot)
 	if state == State.DEAD:
 		return
+	# Heavy fire: the squad keeps away from here for a while.
+	var now := Time.get_ticks_msec() / 1000.0
+	_hit_times.append(now)
+	_hit_times = _hit_times.filter(func(t: float) -> bool: return now - t <= Cfg.DANGER_HEAVY_WINDOW)
+	if _hit_times.size() >= Cfg.DANGER_HEAVY_HITS and _heavy_left <= 0.0:
+		_heavy_left = Cfg.DANGER_REMARK
+		report_danger(global_position)
 	raise_alert()
 	if _tree:
 		_tree.set(P_HIT, AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
@@ -1894,6 +2368,7 @@ func take_damage(amount: int, hit_position := Vector3.ZERO, hit_normal := Vector
 
 func _die() -> void:
 	super._die()
+	report_danger(global_position)
 	_release_cover()
 	_muzzle_flash.visible = false
 	_radio_left = 0.0

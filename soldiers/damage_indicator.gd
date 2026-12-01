@@ -2,12 +2,18 @@ extends Control
 ## Soldiers (Test) mode: red arrows round the crosshair pointing to where the
 ## shots that hit the player came from. They follow the source as the player
 ## turns and fade out over INDICATOR_TIME. Several shots from one soldier
-## refresh one arrow.
+## refresh one arrow. A soldier's grenade (soldiers/enemy_grenade.gd) within
+## GRENADE_WARN_RANGE m shows a blinking yellow grenade marker on the same
+## ring, pointing at it, until it goes off.
 
 const Cfg := preload("res://soldiers/soldiers_config.gd")
+const EnemyGrenade := preload("res://soldiers/enemy_grenade.gd")
 const COLOR := Color(1.0, 0.08, 0.04)
+const GRENADE_COLOR := Color(1.0, 0.82, 0.1)
 
 var _hits: Array[Dictionary] = []   # {pos: Vector3, age: float}
+var _grenades: Array[Vector3] = []  # soldiers' grenades close to the player now
+var _blink := 0.0
 
 
 func _ready() -> void:
@@ -32,6 +38,11 @@ func active_count() -> int:
 	return _hits.size()
 
 
+## Grenade warnings on screen now (for tests).
+func grenade_warnings() -> int:
+	return _grenades.size()
+
+
 ## Screen angle of a world position: 0 = straight ahead (top of the screen),
 ## positive = to the right, PI = behind (bottom).
 func angle_to(from: Vector3) -> float:
@@ -43,7 +54,18 @@ func angle_to(from: Vector3) -> float:
 
 
 func _process(delta: float) -> void:
-	if _hits.is_empty():
+	var had := not _grenades.is_empty()
+	_grenades.clear()
+	var cam := get_viewport().get_camera_3d()
+	if cam:
+		for g: Node3D in get_tree().get_nodes_in_group(EnemyGrenade.GROUP):
+			if g.global_position.distance_to(cam.global_position) <= Cfg.GRENADE_WARN_RANGE:
+				_grenades.append(g.global_position)
+	if not _grenades.is_empty():
+		_blink += delta
+	if _hits.is_empty() and _grenades.is_empty():
+		if had:
+			queue_redraw()
 		return
 	for h in _hits:
 		h.age += delta
@@ -65,3 +87,15 @@ func _draw() -> void:
 		var tip := c + dir * (r + 28.0)
 		var base := c + dir * (r + 7.0)
 		draw_colored_polygon(PackedVector2Array([tip, base + perp * 14.0, base - perp * 14.0]), col)
+	# Grenade: a blinking yellow disc with a "!" on the ring, an arc under it.
+	var alpha := 0.55 + 0.4 * absf(sin(_blink * 9.0))
+	var font := get_theme_default_font()
+	for g in _grenades:
+		var a := angle_to(g)
+		var dir := Vector2(sin(a), -cos(a))
+		var col := Color(GRENADE_COLOR, alpha)
+		draw_arc(c, r - 14.0, dir.angle() - 0.22, dir.angle() + 0.22, 14, col, 6.0, true)
+		var at := c + dir * (r + 44.0)
+		draw_circle(at, 22.0, Color(0.1, 0.1, 0.05, 0.6 * alpha))
+		draw_arc(at, 22.0, 0.0, TAU, 24, col, 4.0, true)
+		draw_string(font, at + Vector2(-6.0, 11.0), "!", HORIZONTAL_ALIGNMENT_CENTER, -1, 30, col)
