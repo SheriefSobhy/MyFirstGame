@@ -41,6 +41,8 @@ var _sec_time := 0.0
 var _sec_worst := 0.0
 var _hitches: Array = []
 var _pending_hitch := ""
+var _pipelines := 0.0         # pipeline compilations so far
+var _objects_now := 0.0
 var _events: Array = []       # [usec, text] recent things that happened
 var _warm_worst := 0.0   # worst visible frame before the measured part
 var _curtain := 0.0      # s the loading curtain stayed up
@@ -132,8 +134,46 @@ static func launch(tree: SceneTree) -> void:
 	LoadingScreen.go.call_deferred(tree, map)
 
 
+## Per-frame script time: Clock runs first in the process and physics
+## steps, PhysEnd last in physics, this node last in process (Performance's
+## TIME_PROCESS / TIME_PHYSICS_PROCESS are the worst of the last second).
+class Clock extends Node:
+	var process_start := 0
+	var physics_start := 0
+	var physics_sum := 0
+
+	func _process(_delta: float) -> void:
+		process_start = Time.get_ticks_usec()
+
+	func _physics_process(_delta: float) -> void:
+		physics_start = Time.get_ticks_usec()
+
+
+class PhysEnd extends Node:
+	var clock: Clock
+
+	func _physics_process(_delta: float) -> void:
+		clock.physics_sum += Time.get_ticks_usec() - clock.physics_start
+
+
+var _clock: Clock
+var _script_process := 0.0   # ms this frame: every node's _process
+var _script_physics := 0.0   # ms this frame: every node's _physics_process (all ticks)
+
+
 func _ready() -> void:
 	process_mode = PROCESS_MODE_ALWAYS
+	process_priority = 1000000
+	_clock = Clock.new()
+	_clock.process_mode = PROCESS_MODE_ALWAYS
+	_clock.process_priority = -1000000
+	_clock.process_physics_priority = -1000000
+	add_child(_clock)
+	var end := PhysEnd.new()
+	end.clock = _clock
+	end.process_mode = PROCESS_MODE_ALWAYS
+	end.process_physics_priority = 1000000
+	add_child(end)
 	_last_us = Time.get_ticks_usec()
 
 
@@ -147,6 +187,9 @@ func _process(_delta: float) -> void:
 	var now := Time.get_ticks_usec()
 	var ms := (now - _last_us) / 1000.0
 	_last_us = now
+	_script_process = (now - _clock.process_start) / 1000.0
+	_script_physics = _clock.physics_sum / 1000.0
+	_clock.physics_sum = 0
 	match _phase:
 		"load":
 			_wait_for_match()
@@ -180,22 +223,59 @@ func _wait_for_match() -> void:
 	if spec.mode == "mission" and _main.has_method("_on_start"):
 		_main._on_start.call_deferred()
 	if _main.has_node("Enemies"):
-		_main.get_node("Enemies").child_entered_tree.connect(func(n: Node) -> void: _note("spawn " + str(n.get("kind"))))
+		_main.get_node("Enemies").child_entered_tree.connect(_on_enemy_entered)
 	get_tree().node_added.connect(_on_node_added)
+	_pipelines = _pipeline_count()
+	_objects_now = Performance.get_monitor(Performance.OBJECT_COUNT)
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	_phase = "warmup"
 	_t = 0.0
 
 
+func _on_enemy_entered(n: Node) -> void:
+	_note("spawn " + str(n.get("kind")))
+	if n.has_signal("died") and not n.is_connected("died", _on_enemy_died):
+		n.connect("died", _on_enemy_died)
+
+
+func _on_enemy_died() -> void:
+	_note("death")
+
+
 func _on_node_added(n: Node) -> void:
 	if _phase != "measure":
 		return
-	# Only the interesting ones (cheap string checks).
+	# Only the interesting ones (cheap checks).
 	var s: Script = n.get_script()
-	if s != null and n.get_parent() == _main:
-		_note("add " + s.resource_path.get_file())
-	elif n is Skeleton3D and n.get_parent() and n.get_parent().name == "Ragdoll":
+	var parent := n.get_parent()
+	if s != null and parent == _main:
+		var f := s.resource_path.get_file()
+		if f.contains("pickup") or f.contains("drop"):
+			_note("drop " + f)
+		elif f.contains("explosion") or f.contains("blast") or f.contains("grenade") or f.contains("impact"):
+			_note("effect " + f)
+		else:
+			_note("add " + f)
+	elif n is PhysicalBoneSimulator3D and n.name == "PhysicalBones":   # anim/ragdoll.gd
 		_note("ragdoll")
+	elif n is GPUParticles3D or n is CPUParticles3D:
+		if parent == _main or (parent and parent.get_parent() == _main):
+			_note("effect particles")
+	elif n is Control and parent != null and is_instance_valid(_main) and "hud" in _main and parent == _main.hud:
+		_note("ui " + n.get_class())
+	elif n is AudioStreamPlayer3D or n is AudioStreamPlayer:
+		_note("audio player")
+
+
+# Pipeline (shader) compilations so far; the RD renderers count them (0 on
+# Compatibility).
+func _pipeline_count() -> float:
+	var total := 0.0
+	for m: int in [Performance.PIPELINE_COMPILATIONS_CANVAS, Performance.PIPELINE_COMPILATIONS_MESH,
+			Performance.PIPELINE_COMPILATIONS_SURFACE, Performance.PIPELINE_COMPILATIONS_DRAW,
+			Performance.PIPELINE_COMPILATIONS_SPECIALIZATION]:
+		total += Performance.get_monitor(m)
+	return total
 
 
 func _measure(ms: float) -> void:
@@ -203,13 +283,18 @@ func _measure(ms: float) -> void:
 	_times.append(ms)
 	# Where the time went (the last frame's numbers, ms).
 	var vp_rid := get_viewport().get_viewport_rid()
-	var parts := Vector4(Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
-			Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
+	var parts := Vector4(_script_process, _script_physics,
 			RenderingServer.viewport_get_measured_render_time_cpu(vp_rid) + RenderingServer.get_frame_setup_time_cpu(),
 			RenderingServer.viewport_get_measured_render_time_gpu(vp_rid))
 	_parts += parts
-	# The monitors describe the previous frame: a hitch's own numbers come
-	# one frame later, so both are listed.
+	# GPU timings can arrive a frame late: the next frame's numbers are listed
+	# too (tools/hitch_report.ps1 sorts the hitches by cause).
+	var pipes := _pipeline_count()
+	var compiles := pipes - _pipelines
+	_pipelines = pipes
+	var objs := Performance.get_monitor(Performance.OBJECT_COUNT)
+	var freed := _objects_now - objs
+	_objects_now = objs
 	if _pending_hitch != "":
 		_hitches.append(_pending_hitch + "  next[proc %.0f phys %.0f render %.0f gpu %.0f]" % [parts.x, parts.y, parts.z, parts.w])
 		_pending_hitch = ""
@@ -233,11 +318,17 @@ func _measure(ms: float) -> void:
 	if ms > HITCH_MS:
 		var now := Time.get_ticks_usec()
 		var what := PackedStringArray()
+		# What happened during this long frame (and just before it).
+		var since := now - int(ms * 1000.0) - 40000
 		for e: Array in _events:
-			if now - int(e[0]) < 400000:
+			if int(e[0]) >= since:
 				what.append(e[1])
 		if _player and _player._aiming:
 			what.append("aiming")
+		if compiles > 0.0:
+			what.append("pipelines +%d" % compiles)
+		if freed > 50.0:
+			what.append("objects -%d" % freed)
 		_pending_hitch = "%.1f s  %.0f ms  %s  [proc %.0f phys %.0f render %.0f gpu %.0f]" % [_t, ms,
 				", ".join(what), parts.x, parts.y, parts.z, parts.w]
 	if _t >= spec.secs:
@@ -514,6 +605,7 @@ func _finish() -> void:
 		"render_cpu_ms": snappedf(_parts.z / n, 0.1),
 		"gpu_ms": snappedf(_parts.w / n, 0.1),
 		"max_enemies": _max_alive,
+		"hitches_per_min": snappedf(over50 * 60.0 / maxf(total / 1000.0, 1.0), 0.1),
 		"cap": Engine.max_fps,
 		"model": OS.get_model_name(),
 		"screen": str(DisplayServer.window_get_size()),
@@ -523,7 +615,7 @@ func _finish() -> void:
 	for key: String in _probe_sum:
 		var a: Array = _probe_sum[key]
 		lines.append("probe %-15s off: frame %.1f ms, gpu %.1f ms (%d frames)" % [key, a[1] / a[0], a[2] / a[0], a[0]])
-	for h: String in _hitches.slice(0, 40):
+	for h: String in _hitches.slice(0, 200):
 		lines.append("hitch " + h)
 	var f := FileAccess.open(REPORT, FileAccess.WRITE)
 	if f:

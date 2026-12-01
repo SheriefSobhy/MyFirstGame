@@ -21,7 +21,12 @@ param(
     [double]$Threshold = 10,
     [double]$CoolC = 35.0,
     [string]$Title = "",
-    [switch]$CompareOnly
+    [switch]$CompareOnly,
+    # Fresh save: settings.cfg is deleted before every run (defaults: Auto
+    # quality, 30 FPS cap, dynamic resolution); the player's copy is restored after.
+    [switch]$Fresh,
+    # Add the frames over 50 ms by cause (tools/hitch_report.ps1).
+    [switch]$Hitches
 )
 
 $ErrorActionPreference = "Continue"
@@ -45,6 +50,14 @@ $suites = @{
         "combat yard high fpp scope", "combat town high tpp scope", "combat warehouse high fpp",
         "zombies town high fpp")
     "heat" = @("combat town medium fpp scope cap=30 secs=600")
+    # Frame hitches (run with -Fresh): shipped defaults (Auto, 30 FPS cap) and High, third person.
+    "hitches" = @(
+        "combat yard auto tpp cap=30", "combat town auto tpp cap=30", "combat warehouse auto tpp cap=30",
+        "mission yard auto tpp cap=30", "mission town auto tpp cap=30", "mission warehouse auto tpp cap=30",
+        "zombies yard auto tpp cap=30",
+        "combat yard high tpp cap=30", "combat town high tpp cap=30", "combat warehouse high tpp cap=30",
+        "mission yard high tpp cap=30", "mission town high tpp cap=30", "mission warehouse high tpp cap=30",
+        "zombies yard high tpp cap=30")
     # The shipped defaults: 30 FPS cap, dynamic resolution on; "auto" shows
     # what Graphics Auto picks on this phone (the quality column).
     "defaults" = @(
@@ -65,6 +78,7 @@ function Read-Table([string]$path) {
     foreach ($l in Get-Content $path) {
         if ($l -notmatch "^\| *[a-z]+ [a-z]+ ") { continue }
         $c = $l.Split("|") | ForEach-Object { $_.Trim() }
+        if ($c.Count -lt 14 -or $c[2] -eq "FAILED") { continue }   # only the main table
         $map[$c[1]] = @{ avg = [double]$c[3]; low1 = [double]$c[4]; worst = [double]$c[5] }
     }
     return $map
@@ -123,6 +137,7 @@ foreach ($spec in $list) {
     $t0 = Get-TempC
     & $adb shell am force-stop $pkg | Out-Null
     & $adb shell "run-as $pkg rm -f files/perf_report.txt" | Out-Null
+    if ($Fresh) { & $adb shell "run-as $pkg rm -f files/settings.cfg" | Out-Null }
     & $adb shell "run-as $pkg sh -c 'echo $spec > files/perf_run'" | Out-Null
     & $adb shell monkey -p $pkg -c android.intent.category.LAUNCHER 1 2>&1 | Out-Null
     $secs = 60
@@ -172,6 +187,11 @@ $lines = @("# Phone performance: $title", "",
 foreach ($r in $rows) {
     if ($r.failed) { $lines += "| $($r.spec) | FAILED | | | | | | | | | | | |"; continue }
     $lines += "| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10} | {11} | {12} |" -f $r.spec, $r.quality, $r.avg, $r.low1, $r.worst, $r.over34, $r.over50, $r.warm, $r.draws, $r.prims, $r.scale, $r.enemies, $r.temp
+}
+if ($Hitches) {
+    # Every frame over 50 ms by cause (tools/hitch_report.ps1, from the raw reports).
+    $lines += ""
+    $lines += (& (Join-Path $PSScriptRoot "hitch_report.ps1") -Raw $rawDir)
 }
 foreach ($r in $rows) {
     if (-not $r.failed -and $r.temps.Count -gt 0) {
