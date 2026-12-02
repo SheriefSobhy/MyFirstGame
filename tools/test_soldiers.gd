@@ -258,7 +258,7 @@ func _test_burst() -> void:
 	var shooter: Node = null
 	var aim_anim := true
 	var aimed := false
-	for i in 4000:
+	for i in 7000:  # (a hit at range can take a while: squads come in far out)
 		await frames(1)
 		for e: Node in _soldiers():
 			_watch_anim(e, _yaws)
@@ -285,6 +285,9 @@ func _test_burst() -> void:
 	check(burst_ok, "soldiers peek out and fire bursts of %d+ shots" % Cfg.BURST.x)
 	check(seen_fx, "tracers and muzzle flash show")
 	check(seen_sound, "gunshot sound plays")
+	if not seen_indicator:
+		for e: Node in _soldiers():
+			print("  debug: %s shots %d dist %.1f view %s tac %s" % [e.ai_state_name(), e.shots_fired, e._flat_distance_to_player(), e.can_see_player(), Tactical.Tac.keys()[e.tac]])
 	check(seen_indicator, "a hit on the player shows the damage direction indicator")
 	check(aimed and aim_anim, "aiming idle while firing")
 	check(_max_turn <= deg_to_rad(Cfg.TURN_RATE) / 60.0 * 1.6, "turns smoothly (at most %.0f deg a frame)" % rad_to_deg(_max_turn))
@@ -556,6 +559,8 @@ func _test_regen() -> void:
 	main.spawn_timer.stop()
 	for e: Node in main.enemies.get_children():
 		e.queue_free()
+	for g: Node in get_nodes_in_group("enemy_grenades"):
+		g.queue_free()  # (one still in the air would hurt the player)
 	await frames(2)
 	player.invincible = false
 	player.heal(100)
@@ -664,6 +669,7 @@ func _test_perception() -> void:
 	for e: Node in main.enemies.get_children():
 		e.queue_free()
 	await frames(2)
+	main.anti_camp.reset_team()  # nothing known from the fights before
 	player.invincible = true
 	var start: Vector3 = main._player_start
 	# Darkness / fog: the map's visibility, lamps light spots up.
@@ -746,16 +752,22 @@ func _test_perception() -> void:
 		check(a.radio_reports >= 1, "the guard radioed the player's position")
 	if c:
 		check(c.awareness == Tactical.Aware.UNAWARE, "a soldier %.0f m away gets no report (not map-wide)" % _flat(far_pos, a_pos))
-	# Shots: a far soldier hears one within GUNSHOT_HEAR m with a clear line.
+	# Shots: a far soldier hears one within GUNSHOT_HEAR m with a clear line,
+	# and the whole team gets a rough position of the player (anti_camp.gd).
 	if c:
 		var shot_pos := _open_spot(far_pos, 20.0)
 		if shot_pos != Vector3.INF:
 			_put_player(shot_pos)
 			await frames(2)
+			var reports: int = main.anti_camp.intel_reports
 			player.fired.emit()
 			await frames(2)
-			check(c.awareness == Tactical.Aware.SUSPICIOUS, "a gunshot 20 m away makes a soldier suspicious")
+			check(c.awareness == Tactical.Aware.COMBAT and main.anti_camp.intel_reports == reports + 1
+					and _flat(c.known_position(), shot_pos) <= Cfg.INTEL_ERROR + 0.5,
+					"a gunshot 20 m away is heard: the team gets a rough position (%s, %.1f m off)"
+					% [Tactical.Aware.keys()[c.awareness], _flat(c.known_position(), shot_pos)])
 			c._calm_down()
+	main.anti_camp.reset_team()  # (the search below: nobody knows where the player went)
 	# Lost: the player gone (far away under the map) -> search, then patrol.
 	var seen_at: Vector3 = a.known_position()
 	var gone := a_pos + (a_pos - (far_pos if c else start)).normalized() * 80.0 + Vector3.DOWN * 30.0
@@ -880,7 +892,7 @@ func _test_saved_apart() -> void:
 
 
 func _backup_saves() -> void:
-	for path: String in ["user://settings.cfg", "user://save.cfg"]:
+	for path: String in ["user://test_sandbox/settings.cfg", "user://test_sandbox/save.cfg"]:
 		_backup[path] = FileAccess.get_file_as_bytes(path) if FileAccess.file_exists(path) else null
 
 

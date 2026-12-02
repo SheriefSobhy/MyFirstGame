@@ -64,7 +64,7 @@ func _quiet() -> void:
 
 func _run() -> void:
 	settings = root.get_node("Settings")
-	for path: String in ["user://settings.cfg", "user://save.cfg"]:
+	for path: String in ["user://test_sandbox/settings.cfg", "user://test_sandbox/save.cfg"]:
 		_backup[path] = FileAccess.get_file_as_bytes(path) if FileAccess.file_exists(path) else null
 	root.get_node("Progress").xp = Progression.xp_for_level(15)
 	check(settings.new_animations(), "Animations: New is the default")

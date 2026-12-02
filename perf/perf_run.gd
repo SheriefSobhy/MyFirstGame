@@ -103,6 +103,7 @@ static func launch(tree: SceneTree) -> void:
 	var s := parse(FileAccess.get_file_as_string(FLAG))
 	DirAccess.remove_absolute(FLAG)
 	Progress.save_path = Progress.TEST_SAVE_PATH
+	DirAccess.make_dir_recursive_absolute(Progress.TEST_SAVE_PATH.get_base_dir())
 	Settings.tutorial_done = true
 	Settings.camera_mode = s.camera
 	Settings.animations = s.anims

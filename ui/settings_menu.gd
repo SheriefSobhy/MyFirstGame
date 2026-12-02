@@ -189,6 +189,20 @@ func _build_extra_rows() -> void:
 	box.move_child(tuning_button, box.get_node("BottomRow").get_index() + 1)
 	(%DebugUnlock as CheckButton).toggled.connect(func(_on: bool) -> void:
 		_refresh_tuning_button.call_deferred())
+	# Debug: AI view (each soldier's state over its head, team info on the HUD).
+	var ai_row := HBoxContainer.new()
+	ai_row.name = "DebugAIRow"
+	ai_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	var ai := CheckButton.new()
+	ai.name = "DebugAI"
+	ai.text = "Debug: AI view (soldier states, camping / danger info)"
+	ai.custom_minimum_size = Vector2(0, 56)
+	ai.add_theme_font_size_override("font_size", 20)
+	ai.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
+	ai_row.add_child(ai)
+	box.add_child(ai_row)
+	box.move_child(ai_row, box.get_node("BottomRow").get_index() + 1)
+	toggles["debug_ai"] = ai
 
 
 func open() -> void:

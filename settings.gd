@@ -10,6 +10,7 @@ extends Node
 signal changed
 
 const TpsCfg := preload("res://tps/tps_config.gd")
+const Sandbox := preload("res://test_sandbox.gd")
 
 const SETTINGS_PATH := "user://settings.cfg"
 const SAVE_PATH := "user://save.cfg"
@@ -41,6 +42,7 @@ var dynamic_resolution := true
 var damage_numbers := true   # floating damage numbers on hits
 var haptics := true          # phone vibration on shots, kills, explosions and damage
 var aim_assist := true       # touch only: slower look over enemies, pull when aiming
+var debug_ai := false         # playtests: each soldier's state above its head, team / camping / danger info on the HUD
 var debug_unlock_all := false # testing: every weapon from the start, every level unlock (weapons, maps)
 var left_handed := false     # touch controls mirrored: joystick right, buttons left
 var touch_opacity := 1.0     # touch buttons and joystick
@@ -80,6 +82,7 @@ func _ready() -> void:
 	# Tests (tool scripts) skip the tutorial unless they ask for it.
 	if _under_test():
 		tutorial_done = true
+		Sandbox.prepare()  # tests save to user://test_sandbox/, never the real files
 	else:
 		_migrate_old_saves()
 	_load()
@@ -197,7 +200,8 @@ func save_settings() -> void:
 	cfg.set_value("gameplay", "aim_assist", aim_assist)
 	cfg.set_value("gameplay", "tutorial_done", tutorial_done)
 	cfg.set_value("debug", "unlock_all", debug_unlock_all)
-	cfg.save(SETTINGS_PATH)
+	cfg.set_value("debug", "ai_view", debug_ai)
+	cfg.save(Sandbox.path(SETTINGS_PATH))
 
 
 ## Records a finished run on a map. Returns true if it is a new best score
@@ -237,7 +241,7 @@ func save_bests() -> void:
 		cfg.set_value("best_" + id, "wave", bests[id].wave)
 	for id: String in training_bests:
 		cfg.set_value("training", id, training_bests[id])
-	cfg.save(SAVE_PATH)
+	cfg.save(Sandbox.path(SAVE_PATH))
 
 
 func best_score_for(map_id: String) -> int:
@@ -265,7 +269,7 @@ func _update_overall() -> void:
 
 func _load() -> void:
 	var cfg := ConfigFile.new()
-	if cfg.load(SETTINGS_PATH) == OK:
+	if cfg.load(Sandbox.path(SETTINGS_PATH)) == OK:
 		master_volume = clampf(cfg.get_value("audio", "master_volume", master_volume), 0.0, 1.0)
 		music_volume = clampf(cfg.get_value("audio", "music_volume", music_volume), 0.0, 1.0)
 		look_sensitivity = clampf(cfg.get_value("controls", "look_sensitivity", look_sensitivity),
@@ -293,8 +297,9 @@ func _load() -> void:
 		if not _under_test():
 			tutorial_done = bool(cfg.get_value("gameplay", "tutorial_done", tutorial_done))
 		debug_unlock_all = bool(cfg.get_value("debug", "unlock_all", debug_unlock_all))
+		debug_ai = bool(cfg.get_value("debug", "ai_view", debug_ai))
 	var save := ConfigFile.new()
-	if save.load(SAVE_PATH) == OK:
+	if save.load(Sandbox.path(SAVE_PATH)) == OK:
 		for section in save.get_sections():
 			if section.begins_with("best_"):
 				bests[section.trim_prefix("best_")] = {

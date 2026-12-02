@@ -313,7 +313,7 @@ func _screenshot(file_name: String) -> void:
 
 
 func _backup_saves() -> void:
-	for path: String in ["user://settings.cfg", "user://save.cfg"]:
+	for path: String in ["user://test_sandbox/settings.cfg", "user://test_sandbox/save.cfg"]:
 		_backup[path] = FileAccess.get_file_as_bytes(path) if FileAccess.file_exists(path) else null
 
 

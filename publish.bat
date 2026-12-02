@@ -10,6 +10,7 @@ if not exist "%GODOT%" (
     exit /b 1
 )
 
+call tools\stamp_build.bat
 echo === Exporting Web build to docs\index.html ===
 if not exist docs mkdir docs
 "%GODOT%" --headless --path . --export-release "Web" docs/index.html
@@ -21,6 +22,9 @@ if not exist docs\index.html (
     echo Export failed: docs\index.html was not created.
     exit /b 1
 )
+
+rem Back to the "dev" label before committing.
+git checkout -- build_info.gd
 
 rem Keep Godot from importing the exported files back into the project.
 if not exist docs\.gdignore type nul > docs\.gdignore

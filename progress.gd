@@ -15,7 +15,7 @@ extends Node
 ## background.
 ##
 ## Run from a tool script (the tests in tools/), it starts from nothing and
-## saves to user://progress_test.cfg instead, so tests never touch your
+## saves to user://test_sandbox/progress_test.cfg instead (test_sandbox.gd), so tests never touch your
 ## real progress.
 
 ## Anything changed (menus refresh).
@@ -35,7 +35,7 @@ const Maps := preload("res://maps.gd")
 const Missions := preload("res://missions/missions_config.gd")
 const Att := preload("res://attachments_config.gd")
 const SAVE_PATH := "user://progress.cfg"
-const TEST_SAVE_PATH := "user://progress_test.cfg"
+const TEST_SAVE_PATH := "user://test_sandbox/progress_test.cfg"
 const SAVE_VERSION := 1
 const UPGRADE_STATS := ["damage", "mag", "reload"]
 const STAT_KEYS := ["kills", "headshots", "kills_brute", "kills_boss", "matches",
@@ -85,6 +85,7 @@ func _ready() -> void:
 		# Running a tool script (tests): a fresh, separate save.
 		save_path = TEST_SAVE_PATH
 		DirAccess.remove_absolute(TEST_SAVE_PATH)
+		DirAccess.make_dir_recursive_absolute(TEST_SAVE_PATH.get_base_dir())
 	load_progress()
 	refresh_daily()
 	_debug_all = Settings.debug_unlock_all

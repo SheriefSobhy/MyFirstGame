@@ -25,6 +25,7 @@ const WeaponDrop := preload("res://soldiers/weapon_drop.gd")
 const DropPool := preload("res://soldiers/drop_pool.gd")
 const SoldierPool := preload("res://soldiers/soldier_pool.gd")
 const AntiCamp := preload("res://soldiers/anti_camp.gd")
+const ExposureMap := preload("res://soldiers/exposure_map.gd")
 const AttachmentPickup := preload("res://soldiers/attachment_pickup.gd")
 const AttCfg := preload("res://attachments_config.gd")
 const Weapons := preload("res://weapon_stats.gd")
@@ -63,6 +64,8 @@ var drop_pool: DropPool
 var soldier_pool: SoldierPool
 ## Camping detection and the soldiers' answer to it (soldiers/anti_camp.gd).
 var anti_camp: AntiCamp
+## What the player can see from where the team thinks they are (soldiers/exposure_map.gd).
+var exposure: ExposureMap
 ## Entrances (Combat waves): spawn points grouped by ENTRANCE_MERGE, built
 ## once the navmesh is ready (_entrance_list).
 var entrances: Array = []
@@ -103,6 +106,10 @@ func _ready() -> void:
 	anti_camp.name = "AntiCamp"
 	anti_camp.mode = self
 	add_child(anti_camp)
+	exposure = ExposureMap.new()
+	exposure.name = "ExposureMap"
+	exposure.mode = self
+	add_child(exposure)
 	super._ready()
 	distant_fire = AudioStreamPlayer.new()
 	distant_fire.name = "DistantFire"
@@ -317,6 +324,10 @@ func _pick_entrance(layer: int) -> int:
 	var pick := options.filter(func(o: Array) -> bool: return o[2] == want_behind)
 	if pick.is_empty():
 		pick = options
+	# Among those, one no squad of this wave used yet, while there is one.
+	var fresh := pick.filter(func(o: Array) -> bool: return not (o[1] in _wave_entrances))
+	if not fresh.is_empty():
+		pick = fresh
 	var total := 0.0
 	for o: Array in pick:
 		total += o[0]
@@ -342,24 +353,29 @@ func _squad_spawn_pos(i: int, slot: int, layer: int) -> Vector3:
 	to.y = 0.0
 	var side := Vector3(-to.z, 0.0, to.x).normalized() if to.length_squared() > 0.01 else Vector3.RIGHT
 	var tries: Array[Vector3] = []
-	for k: float in [0.0, 1.0, -1.0, 2.0, -2.0, 0.6, -0.6]:
+	for k: float in [0.0, 1.0, -1.0, 2.0, -2.0, 0.6, -0.6, 1.5, -1.5, 3.0, -3.0]:
 		tries.append(base + side * k * Cfg.SQUAD_SPAWN_GAP)
 	for p: Node3D in pts:
 		tries.append(p.global_position)
+	# The first spot clear of the mates placed already; else the one furthest from them.
 	var fallback := Vector3.INF
+	var fallback_gap := -1.0
 	for t in tries:
 		var pos := _on_navmesh(t, layer)
 		if off_navmesh(pos, layer) > SPAWN_OFF_MESH or pos.distance_to(player.global_position) < Cfg.SPAWN_MIN_DISTANCE:
 			continue
-		if fallback == Vector3.INF:
-			fallback = pos
-		var clear := true
+		var gap := INF
+		var far := 0.0
 		for q in _squad_positions:
 			var d := Vector2(q.x - pos.x, q.z - pos.z).length()
-			clear = clear and d >= Cfg.SQUAD_MIN_GAP and d <= Cfg.SQUAD_SPAWN_GAP * 4.0
-		if clear:
+			gap = minf(gap, d)
+			far = maxf(far, d)
+		if gap >= Cfg.SQUAD_MIN_GAP and far <= Cfg.SQUAD_SPAWN_GAP * 4.0:
 			_squad_positions.append(pos)
 			return pos
+		if gap > fallback_gap:
+			fallback_gap = gap
+			fallback = pos
 	var pos := fallback if fallback != Vector3.INF else _on_navmesh(base, layer)
 	_squad_positions.append(pos)
 	return pos
@@ -606,6 +622,7 @@ func _arm_soldier(node: Node) -> void:
 	node.died.connect(_drop_weapon.bind(node), CONNECT_ONE_SHOT)
 	if "squad_id" in node:
 		node.died.connect(func() -> void: anti_camp.on_kill(node), CONNECT_ONE_SHOT)
+		anti_camp.brief(node)  # the danger zones still running
 		if node.squad_id == 0:
 			_pair_squad(node)
 

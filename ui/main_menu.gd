@@ -8,6 +8,7 @@ extends Control
 ## and browser tab title. Change it there to rename the game.
 
 const MAP_SELECT_SCENE := "res://ui/map_select.tscn"
+const BuildInfo := preload("res://build_info.gd")
 const Config := preload("res://progression_config.gd")
 const ArmoryMenu := preload("res://ui/armory_menu.gd")
 const LoadingScreen := preload("res://ui/loading_screen.gd")
@@ -47,12 +48,27 @@ var _login_box: VBoxContainer
 var _reset_timer := 0.0
 
 
+## The build (date + short commit, build_info.gd), small in the bottom-right corner.
+func _add_build_label() -> void:
+	var l := Label.new()
+	l.name = "BuildLabel"
+	l.text = "build " + BuildInfo.LABEL
+	l.add_theme_font_size_override("font_size", 14)
+	l.modulate = Color(1, 1, 1, 0.55)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(l)
+	l.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 8)
+	l.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	l.grow_vertical = Control.GROW_DIRECTION_BEGIN
+
+
 func _ready() -> void:
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	title_label.text = ProjectSettings.get_setting("application/config/name", "Dead Perimeter")
 	# A web page can't close itself, so there's no Quit button in the browser.
 	quit_button.visible = not OS.has_feature("web")
+	_add_build_label()
 	if WeaponTour.requested():  # debug builds: weapon_tour.gd
 		LoadingScreen.go.call_deferred(get_tree(), Maps.LIST[0])
 		return

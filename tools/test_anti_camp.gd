@@ -57,13 +57,16 @@ func _run() -> void:
 		if only != "" and m.id != only:
 			continue
 		map_id = m.id
-		if not await _load(m.id):
-			continue
-		await _test_spawns()
-		await _test_squads()
-		await _test_danger()
-		await _test_choke()
-		await _test_camping()
+		if not args.has("alley"):
+			if not await _load(m.id):
+				continue
+			await _test_spawns()
+			await _test_squads()
+			await _test_danger()
+			await _test_choke()
+			await _test_camping()
+		if m.id == "yard" and await _load(m.id):
+			await _test_alley_camp()
 	map_id = ""
 	_restore_saves()
 	print("\n%s: %d failure(s)" % ["OK" if failures == 0 else "FAILED", failures])
@@ -73,7 +76,7 @@ func _run() -> void:
 func _load(id: String) -> bool:
 	change_scene_to_file(Maps.for_mode(id, Maps.COMBAT).scene)
 	main = null
-	for i in 900:
+	for i in 1800:
 		await frames(1)
 		if current_scene and current_scene.name == "Main" and current_scene.has_method("navmesh_ready") \
 				and current_scene.navmesh_ready():
@@ -149,6 +152,7 @@ func _add_soldier(pos: Vector3, squad: int, combat: bool) -> Node:
 	s.kind = "soldier"
 	s.alert = combat
 	s.squad_id = squad
+	s.killed_by_player = false  # test kills: the team learns nothing from them
 	s.position = pos + Vector3.UP * 0.1
 	main.enemies.add_child(s)
 	main._alive += 1
@@ -173,7 +177,7 @@ func _clear() -> void:
 # --- Spawns ----------------------------------------------------------------------
 
 func _test_spawns() -> void:
-	for i in 900:
+	for i in 1800:
 		await frames(1)
 		if _soldiers().size() >= 3:
 			break
@@ -252,15 +256,17 @@ func _test_spawns() -> void:
 # --- Squads ------------------------------------------------------------------------
 
 func _test_squads() -> void:
+	main.anti_camp.reset_team()  # a clean start: nothing known from the cases before
 	var list := _soldiers()
 	var squad: int = list[0].squad_id if not list.is_empty() else 0
 	var mates := list.filter(func(s: Node) -> bool: return s.squad_id == squad)
 	check(squad > 0 and mates.size() >= 2 and list[0].mates().size() == mates.size() - 1, "soldiers know their squad mates")
+	await _put_player(main._player_start)  # (the spawn checks moved the player all over)
 	for s: Node in list:
 		s.raise_alert()
 	var apart := false
 	var ok := true
-	for i in 900:
+	for i in 1800:
 		await frames(1)
 		var held := list.filter(func(s: Node) -> bool:
 			return s.state != s.State.DEAD and not s.cover.is_empty() and s.tac == Tactical.Tac.HIDE)
@@ -274,6 +280,9 @@ func _test_squads() -> void:
 						ok = ok and gap >= Cfg.SQUAD_SPACING
 			apart = true
 			break
+	if not apart:
+		for s: Node in list:
+			print("  debug: %s %s tac %s cover %s" % [s.ai_state_name(), s.global_position.snapped(Vector3.ONE * 0.1), Tactical.Tac.keys()[s.tac], s.cover.get("object", "-")])
 	check(apart and ok, "squad mates hold cover %.0f m or more apart" % Cfg.SQUAD_SPACING)
 	# A mate's cover rules out the points next to it.
 	var a: Node = null
@@ -301,6 +310,7 @@ func _test_squads() -> void:
 # --- Danger zones --------------------------------------------------------------------
 
 func _test_danger() -> void:
+	main.anti_camp.reset_team()  # a clean start: nothing known from the cases before
 	var grid := _grid()
 	# Two soldiers near each other, one far away.
 	var a_pos: Vector3 = grid[0]
@@ -320,8 +330,9 @@ func _test_danger() -> void:
 	victim.take_damage(100)
 	await frames(1)
 	check(near.danger_zones().size() == 1 and _flat(near.danger_zones()[0], victim.global_position) < 0.5,
-			"a death marks a danger zone for the soldiers within radio range")
-	check(far_pos != Vector3.INF and far.danger_zones().is_empty(), "... not for those further away")
+			"a death marks a danger zone for a soldier nearby")
+	check(far_pos != Vector3.INF and far.danger_zones().size() == 1, "... and for one across the map (shared map-wide, %.0f m away)" % _flat(far_pos, a_pos))
+	check(main.anti_camp.zones.size() == 1, "the team remembers the zone for soldiers coming in later")
 	near._age_danger(Cfg.DANGER_TIME + 1.0)
 	check(near.danger_zones().is_empty(), "the zone is forgotten after %.0f s" % Cfg.DANGER_TIME)
 	# A heavy hit marks one too.
@@ -409,6 +420,7 @@ func _test_danger() -> void:
 # --- Chokepoints ---------------------------------------------------------------------
 
 func _test_choke() -> void:
+	main.anti_camp.reset_team()  # a clean start: nothing known from the cases before
 	var grid := _grid()
 	var probe := _add_soldier(grid[0], 0, false)
 	await frames(2)
@@ -497,6 +509,7 @@ func _test_choke() -> void:
 # --- Camping ---------------------------------------------------------------------------
 
 func _test_camping() -> void:
+	main.anti_camp.reset_team()  # a clean start: nothing known from the cases before
 	var ac: Node = main.anti_camp
 	var grid := _grid()
 	# A spot with soldiers round it.
@@ -608,8 +621,97 @@ func _test_camping() -> void:
 	await _clear()
 
 
+# --- The playtest case: camping in the Yard's side alley -------------------------------
+# The player stands at the alley's south end looking north down it (a ~26 m
+# sightline into the back lot), still, aiming. A simulated sniper kills every
+# soldier that stays in that view (within ALLEY_CONE degrees of the aim)
+# for ALLEY_REACTION s, as the playtester did with a 2x sight. The waves run
+# for ALLEY_TIME s. It fails if soldiers keep walking into the sightline one
+# by one: a "lone walk-in" = killed there while walking, with no other
+# soldier in view and not pushing together with its squad.
+const ALLEY_SPOT := Vector3(-14.5, 0.0, 1.6)
+const ALLEY_TIME := 120.0
+const ALLEY_CONE := 30.0
+const ALLEY_REACTION := 0.6
+
+
+func _test_alley_camp() -> void:
+	main.anti_camp.reset_team()  # a clean start: nothing known from the cases before
+	main.revives_left = 0
+	await _put_player(_snap(ALLEY_SPOT))
+	player.rotation.y = 0.0  # facing -Z: down the alley
+	var hits := [0]
+	player.hit_taken.connect(func() -> void: hits[0] += 1)
+	var space: PhysicsDirectSpaceState3D = main.get_world_3d().direct_space_state
+	var seen := {}
+	var kills := 0
+	var lone := 0
+	var together := 0
+	var cooldown := 0.0
+	var close_calls := 0  # soldiers that got within 10 m off the sightline (flanked)
+	var flanked := {}
+	var t := 0.0
+	while t < ALLEY_TIME:
+		await frames(1)
+		var dt := 1.0 / 60.0
+		t += dt
+		cooldown -= dt
+		player.global_position = Vector3(ALLEY_SPOT.x, player.global_position.y, ALLEY_SPOT.z)
+		player.rotation.y = 0.0
+		player.velocity = Vector3.ZERO
+		var cam: Camera3D = player.camera
+		var eye := cam.global_position
+		var fwd := -cam.global_basis.z
+		fwd.y = 0.0
+		fwd = fwd.normalized()
+		var visible: Array = []
+		for s: Node3D in _soldiers():
+			var chest := s.global_position + Vector3.UP * 1.2
+			var to := chest - eye
+			var flat := Vector3(to.x, 0.0, to.z)
+			if flat.length() < 10.0 and fwd.dot(flat.normalized()) < cos(deg_to_rad(ALLEY_CONE)) and not flanked.has(s):
+				flanked[s] = true
+				close_calls += 1
+			if flat.length() > 45.0 or fwd.dot(flat.normalized()) < cos(deg_to_rad(ALLEY_CONE)):
+				seen.erase(s)
+				continue
+			var q := PhysicsRayQueryParameters3D.create(eye, chest, 3, [player.get_rid(), s.get_rid()])
+			if not space.intersect_ray(q).is_empty():
+				seen.erase(s)
+				continue
+			visible.append(s)
+			seen[s] = seen.get(s, 0.0) + dt
+		for s: Node3D in visible:
+			if seen[s] < ALLEY_REACTION or cooldown > 0.0:
+				continue
+			var moving := Vector2(s.velocity.x, s.velocity.z).length() > 0.8
+			var pushing: bool = s.get("push_left") != null and s.push_left > 0.0
+			if moving and visible.size() == 1 and not pushing:
+				lone += 1
+			elif visible.size() > 1 or pushing:
+				together += 1
+			print("  alley kill at %.0fs: %s (%s) at %s, %.0f m, moving %s, in view %d, exposure sweeps %d, intel %s" % [t, s.ai_state_name(), Tactical.Tac.keys()[s.tac], s.global_position.snapped(Vector3.ONE * 0.1), _flat(s.global_position, ALLEY_SPOT), moving, visible.size(), main.exposure.sweeps, main.anti_camp.intel_position().snapped(Vector3.ONE * 0.1)])
+			s.killed_by_player = true
+			s.take_damage(100, s.global_position + Vector3.UP * 1.2, -fwd, false)
+			player.fired.emit()
+			kills += 1
+			cooldown = 0.35
+			seen.erase(s)
+			break
+	var grenades: int = main.anti_camp.grenades_thrown
+	print("  alley: %d kills (%d lone walk-ins, %d while pushing / together), %d hits on the player, %d grenades, %d flanked" \
+			% [kills, lone, together, hits[0], grenades, close_calls])
+	print("  alley: reached wave %d" % main.wave)
+	check(kills > 0 and (lone <= 1 or lone * 2 < kills),
+			"camping in the Yard alley: soldiers don't walk into the sightline one by one (%d of %d kills were lone walk-ins)" % [lone, kills])
+	check(hits[0] > 0 or grenades > 0,
+			"... and they fight back: hits on the player or a grenade (hits %d, grenades %d)" % [hits[0], grenades])
+	main.revives_left = 0
+	await _clear()
+
+
 func _backup_saves() -> void:
-	for path: String in ["user://settings.cfg", "user://save.cfg"]:
+	for path: String in ["user://test_sandbox/settings.cfg", "user://test_sandbox/save.cfg"]:
 		_backup[path] = FileAccess.get_file_as_bytes(path) if FileAccess.file_exists(path) else null
 
 

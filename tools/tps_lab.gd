@@ -67,8 +67,8 @@ func _wait(t: float) -> void:
 
 func _run() -> void:
 	var settings := root.get_node("Settings")
-	var had := FileAccess.file_exists("user://settings.cfg")
-	var backup := FileAccess.get_file_as_bytes("user://settings.cfg") if had else PackedByteArray()
+	var had := FileAccess.file_exists("user://test_sandbox/settings.cfg")
+	var backup := FileAccess.get_file_as_bytes("user://test_sandbox/settings.cfg") if had else PackedByteArray()
 	root.get_node("Progress").xp = Progression.xp_for_level(15)
 	settings.quality = 2
 	change_scene_to_file("res://maps/combat_yard.tscn")
@@ -140,9 +140,9 @@ func _run() -> void:
 		player.touch_move = Vector2.ZERO
 	settings.camera_mode = "fpp"
 	if had:
-		var f := FileAccess.open("user://settings.cfg", FileAccess.WRITE)
+		var f := FileAccess.open("user://test_sandbox/settings.cfg", FileAccess.WRITE)
 		f.store_buffer(backup)
 		f.close()
 	else:
-		DirAccess.remove_absolute("user://settings.cfg")
+		DirAccess.remove_absolute("user://test_sandbox/settings.cfg")
 	quit(0)

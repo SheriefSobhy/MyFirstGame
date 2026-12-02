@@ -133,6 +133,53 @@ const GRENADE_RADIUS := 5.0       # m: the player is hurt inside this (falls off
 const GRENADE_DAMAGE := 45
 const GRENADE_WARN_RANGE := 9.0   # m: a soldier's grenade this close shows the HUD warning
 
+# --- Team knowledge (anti_camp.gd "Team") ---------------------------------------
+## A soldier's death, or a player gunshot any soldier hears, tells EVERY
+## soldier on the map roughly where the player is (INTEL_ERROR m off, at most
+## every INTEL_INTERVAL s): unaware / searching ones go into combat.
+const INTEL_ERROR := 2.0
+const INTEL_INTERVAL := 1.0
+const INTEL_MEMORY := 30.0       # s the team's estimate is used for the exposure map
+
+# --- Exposure (soldiers/exposure_map.gd) ----------------------------------------
+## The navmesh in EXPOSURE_CELL m cells; every EXPOSURE_REFRESH s each cell
+## within EXPOSURE_RANGE m is checked for a line of sight from the team's
+## estimate of the player's eyes (EXPOSURE_BUDGET rays a physics frame).
+## Walking a metre in sight costs EXPOSED_COST m; a route with more than
+## EXPOSED_LIMIT m in sight isn't walked: the soldier holds at the last
+## hidden spot before it (peeking out to return fire) until the team pushes.
+const EXPOSURE_CELL := 1.5
+const EXPOSURE_REFRESH := 1.0
+const EXPOSURE_RANGE := 45.0
+const EXPOSURE_BUDGET := 120
+const EXPOSED_COST := 4.0
+const EXPOSED_LIMIT := 5.0
+const ROUTE_WAYPOINTS := 8       # hidden cover points tried as waypoints of a covered route
+## Holding, then pushing together: holders push when HOLD_MIN s have passed
+## with 2+ soldiers holding, when a soldier off the holders' line shot at the
+## player within FLANK_ENGAGED s, or after HOLD_MAX s; a push lasts PUSH_TIME
+## s (exposure ignored), then PUSH_COOLDOWN s before they hold again.
+const HOLD_MIN := 6.0
+const HOLD_MAX := 16.0
+const FLANK_ENGAGED := 2.5
+const PUSH_TIME := 8.0
+const PUSH_COOLDOWN := 6.0
+const HOLD_BACK := 1.5           # m before the first exposed point of the route
+## Grenades from a hold: lobbed higher (these flight times) when the direct arc is blocked.
+const GRENADE_LOBS := [1.7, 2.1]
+
+# --- Stationary player (tactical_soldier.gd _fire) ------------------------------
+## A player standing still (speed under STILL_SPEED) and firing (a shot in
+## the last STILL_FIRE s) gets easier to hit: after STILL_RAMP s (x
+## STILL_AIM_RATE faster while aiming) each bullet's hit chance has closed
+## STILL_GAIN of the gap to HIT_NEAR. Moving faster than STILL_RESET resets it.
+const STILL_SPEED := 0.6
+const STILL_RESET := 1.5
+const STILL_FIRE := 3.0
+const STILL_RAMP := 5.0
+const STILL_AIM_RATE := 1.5
+const STILL_GAIN := 0.5
+
 # --- Soldier AI ---------------------------------------------------------------
 const COVER_RANGE := Vector2(6.0, 24.0)  # m from the player a cover point may be
 const COVER_BEST_DISTANCE := 12.0        # preferred distance to the player

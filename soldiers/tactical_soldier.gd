@@ -63,6 +63,7 @@ const SoldierMotion := preload("res://anim/soldier_motion.gd")
 const Ragdoll := preload("res://anim/ragdoll.gd")
 const FootIK := preload("res://anim/foot_ik.gd")
 const EnemyGrenade := preload("res://soldiers/enemy_grenade.gd")
+const MUZZLE_BLOCKED := 1.5     # m: a wall this close to the muzzle (a corner it peeks past) = shoot from the eyes' line
 const LOCO_GAITS := ["walk", "run", "sprint"]
 const DEATHS := ["death_front", "death_back", "death_right", "death_left", "death_head_front",
 		"death_head_back", "death_crouch_head"]
@@ -248,6 +249,17 @@ var _choke := Vector3.INF        # the narrow spot ahead on its path
 var _choke_timer := 0.0
 var _choke_wait := 0.0           # s waited at it so far
 var _pushing_left := 0.0         # s left going through one
+## Hold and push (see "Hold and push"): holding before a way on that is in
+## the player's sight (s so far), s left of a team push (exposure ignored),
+## pushes it took part in (tests).
+var holding := false
+var hold_time := 0.0
+var push_left := 0.0
+var pushes := 0
+var _throw_flight := 0.0         # the arc can_throw_at found clear (s in the air)
+var _expose_check := 0.0         # s until Tac.MOVE checks its way for exposure again
+var _debug_label: Label3D        # Settings > Debug: AI view
+var _debug_timer := 0.0
 
 
 func _ready() -> void:
@@ -594,6 +606,7 @@ func _process(delta: float) -> void:
 	_update_crouch(delta)
 	_update_anim(delta)
 	_update_icon(delta)
+	_update_debug_label(delta)
 	if _beret:
 		_place_beret()
 	if _flash_left > 0.0:
@@ -641,6 +654,9 @@ func _perceive(delta: float) -> void:
 	_mode_time += delta
 	_radio_cooldown -= delta
 	_heavy_left -= delta
+	push_left -= delta
+	if holding and awareness == Aware.COMBAT:
+		hold_time += delta
 	if not _danger.is_empty():
 		_age_danger(delta)
 	if _radio_left > 0.0:
@@ -657,7 +673,12 @@ func _perceive(delta: float) -> void:
 		if d < Cfg.COMBAT_SIGHT_RANGE and can_see_player():
 			_contact(_player.global_position, true)
 		elif _contact_time > Cfg.LOSE_CONTACT and push_spot == Vector3.INF and flee_to == Vector3.INF:
-			_start_search()
+			var team := _team()
+			var intel: Vector3 = team.intel_position() if team else Vector3.INF
+			if intel != Vector3.INF:
+				_contact(intel, false)  # the team still knows where they are: stay on them
+			else:
+				_start_search()
 		return
 	if _sees_player(d):
 		var near := clampf((d - Cfg.NOTICE_NEAR) / maxf(_sight_range() - Cfg.NOTICE_NEAR, 1.0), 0.0, 1.0)
@@ -723,6 +744,9 @@ func hear_gunshot(pos: Vector3, loud := 1.0) -> void:
 			return
 	_heard_shot_time = 0.0
 	hear_noise(pos)
+	var team := _team()
+	if team:
+		team.report_player(pos)  # every soldier on the map gets a rough position
 
 
 ## An explosion (effects/blast.gd: grenades, barrels, C4) within EXPLOSION_HEAR m.
@@ -1168,6 +1192,8 @@ func _soldier_move(delta: float) -> void:
 				_go(Tac.FIND)
 			elif _hold_at_choke(delta):
 				pass  # waiting at a doorway for a squad mate to cover it
+			elif _route_now_exposed(delta):
+				_go(Tac.FIND)  # the team learned where the player is: this way is in sight
 			else:
 				_strafe = _should_strafe(cover.pos, delta)
 				_walk_to(cover.pos, delta, Cfg.STRAFE_SPEED if _strafe else Cfg.RUN_SPEED)
@@ -1290,6 +1316,24 @@ func _find_cover() -> void:
 		chosen = _pick_cover(_cover_candidates(true))
 	if chosen.is_empty():
 		chosen = _pick_cover(_cover_candidates(false))
+	# The way there (or to the player, with no cover) mostly in sight: hold
+	# before it instead (see "Hold and push").
+	# No cover at all: fighting in the open means walking into sight, so it
+	# holds before the sight line whatever its length (until the team pushes).
+	var r := _too_exposed(chosen.pos if not chosen.is_empty() else _player.global_position, chosen.is_empty())
+	if not r.is_empty():
+		var hold := _hold_spot(r)
+		if not hold.is_empty():
+			_release_cover()
+			cover = hold
+			holding = true
+			_peeks_left = randi_range(Cfg.PEEKS_PER_COVER.x, Cfg.PEEKS_PER_COVER.y)
+			_go(Tac.HIDE if _arrived(hold.pos) else Tac.MOVE)
+			if tac == Tac.HIDE:
+				_start_hide()
+			return
+	holding = false
+	hold_time = 0.0
 	if chosen.is_empty():
 		_go(Tac.OPEN)
 		return
@@ -1400,23 +1444,27 @@ func _release_cover() -> void:
 # away for DANGER_TIME s: no cover in it, paths round it (a detour waypoint
 # when crossing it costs more than going round), sweeps / searches skip it.
 
-## The squad within radio range of this soldier marks `pos` as dangerous.
+## Every soldier on the map marks `pos` as dangerous (through the team brain,
+## anti_camp.gd, which also tells soldiers that come in later).
 func report_danger(pos: Vector3) -> void:
+	var team := _team()
+	if team:
+		team.share_danger(pos)
+		return
 	for e in get_tree().get_nodes_in_group("hears_noise"):
-		if e.has_method("mark_danger") and is_instance_valid(e) \
-				and (e as Node3D).global_position.distance_to(global_position) <= Cfg.RADIO_RANGE:
+		if e.has_method("mark_danger") and is_instance_valid(e):
 			e.mark_danger(pos)
 
 
-## A danger zone round `pos` (refreshed if it knows one there already).
-func mark_danger(pos: Vector3) -> void:
+## A danger zone round `pos` for `left` s (refreshed if it knows one there already).
+func mark_danger(pos: Vector3, left := Cfg.DANGER_TIME) -> void:
 	if state == State.DEAD:
 		return
 	for z: Dictionary in _danger:
 		if _flat_distance(z.pos, pos) < Cfg.DANGER_RADIUS * 0.5:
-			z.left = Cfg.DANGER_TIME
+			z.left = maxf(z.left, left)
 			return
-	_danger.append({"pos": pos, "left": Cfg.DANGER_TIME})
+	_danger.append({"pos": pos, "left": left})
 	if _danger.size() > Cfg.DANGER_MAX:
 		_danger.pop_front()
 	_danger_rev += 1
@@ -1468,13 +1516,57 @@ func path_danger(path: PackedVector3Array) -> float:
 	return total
 
 
+# --- Team knowledge and exposure ----------------------------------------------------
+
+# The team brain (soldiers/anti_camp.gd) and the exposure map, if the mode has them.
+func _team() -> Node:
+	var main := get_tree().current_scene if is_inside_tree() else null
+	return main.get("anti_camp") if main and "anti_camp" in main else null
+
+
+func _exposure() -> Node:
+	var main := get_tree().current_scene if is_inside_tree() else null
+	var e: Node = main.get("exposure") if main and "exposure" in main else null
+	return e if e and e.source != Vector3.INF else null
+
+
+## The team says the player is about at `pos` (anti_camp.gd report_player):
+## in combat it updates where it thinks they are; otherwise it goes into
+## combat (no radio: everyone heard it).
+func team_report(pos: Vector3) -> void:
+	if state == State.DEAD or flee_to != Vector3.INF:
+		return
+	if awareness == Aware.COMBAT:
+		if _seen_time > 1.0:
+			_known_pos = pos
+		_contact_time = 0.0
+	else:
+		_enter_combat(pos, false)
+
+
+## Metres of `path` the player can see (0 while pushing or nothing is known).
+func path_exposure(path: PackedVector3Array) -> float:
+	var e := _exposure()
+	return e.exposed_length(path) if e and push_left <= 0.0 else 0.0
+
+
+# What walking `path` costs on top of its length: danger zones and exposure.
+func _hazard(path: PackedVector3Array) -> float:
+	var h := 0.0
+	if not _danger.is_empty():
+		h += Cfg.DANGER_COST * path_danger(path)
+	h += Cfg.EXPOSED_COST * path_exposure(path)
+	return h
+
+
 ## The cost of walking from `from` to `to` on its navmesh: the length, plus
-## DANGER_COST x the part inside danger zones (INF = no path).
+## DANGER_COST x the part inside danger zones and EXPOSED_COST x the part in
+## the player's sight (INF = no path).
 func path_cost(from: Vector3, to: Vector3) -> float:
 	var path := NavigationServer3D.map_get_path(get_world_3d().navigation_map, from, to, true, agent.navigation_layers)
 	if path.is_empty():
 		return INF
-	return _path_length(path) + Cfg.DANGER_COST * path_danger(path)
+	return _path_length(path) + _hazard(path)
 
 
 # Flat length of the segment a-b inside the circle (c, r).
@@ -1502,10 +1594,12 @@ static func _path_length(path: PackedVector3Array) -> float:
 	return length
 
 
-# Where to walk for `target`: a detour waypoint while the way there crosses
-# a danger zone and going round is cheaper, else the target itself.
+# Where to walk for `target`: a waypoint while the way there crosses a
+# danger zone or the player's sight and another way is cheaper, else the
+# target itself (re-planned every 2 s).
 func _safe_target(target: Vector3) -> Vector3:
-	if _danger.is_empty() or not _navmesh_ready():
+	if (_danger.is_empty() and (_exposure() == null or push_left > 0.0)) or not _navmesh_ready():
+		_detour = Vector3.INF
 		return target
 	_detour_timer -= get_physics_process_delta_time()
 	if _flat_distance(target, _detour_for) > 1.0 or _detour_rev != _danger_rev or _detour_timer <= 0.0:
@@ -1515,59 +1609,204 @@ func _safe_target(target: Vector3) -> Vector3:
 		_detour = _plan_detour(global_position, target)
 	if _detour != Vector3.INF:
 		if _flat_distance(global_position, _detour) < 1.2:
-			_detour = Vector3.INF  # round it: on to the target (re-planned in 2 s)
+			_detour = Vector3.INF  # there: on to the target (re-planned in 2 s)
 		else:
 			return _detour
 	return target
 
 
-## The detour waypoint for walking from `from` to `to` (INF = the direct way
-## is fine): the point round the zone the direct path crosses most, outside
-## it, that makes the cheapest way, if cheaper than the direct one and at
-## most DANGER_DETOUR x longer.
-func _plan_detour(from: Vector3, to: Vector3) -> Vector3:
+## The best route from `from` to `to`: {waypoint (INF = straight there),
+## cost, exposed (m in the player's sight), path (the whole way)}.
+func route(from: Vector3, to: Vector3) -> Dictionary:
 	var map := get_world_3d().navigation_map
 	var layers := agent.navigation_layers
 	var direct := NavigationServer3D.map_get_path(map, from, to, true, layers)
 	if direct.is_empty():
-		return Vector3.INF
-	var inside := path_danger(direct)
-	if inside < 0.3:
-		return Vector3.INF
+		return {"waypoint": Vector3.INF, "cost": INF, "exposed": 0.0, "path": direct}
 	var length := _path_length(direct)
-	var zone := Vector3.INF
-	var most := 0.0
-	for z: Dictionary in _danger:
-		var part := 0.0
-		for i in range(1, direct.size()):
-			part += _inside_circle(direct[i - 1], direct[i], z.pos, Cfg.DANGER_RADIUS)
-		if part > most:
-			most = part
-			zone = z.pos
-	var best := Vector3.INF
-	var best_cost := length + Cfg.DANGER_COST * inside - 0.5
-	var r := Cfg.DANGER_RADIUS + Cfg.DANGER_MARGIN
-	for k in 8:
-		var a := TAU * k / 8.0
-		var want := zone + Vector3(cos(a), 0.0, sin(a)) * r
-		var w := NavigationServer3D.map_get_closest_point(map, want)
-		if _flat_distance(w, want) > 1.5 or in_danger(w):
-			continue
+	var best := {"waypoint": Vector3.INF, "cost": length + _hazard(direct), "exposed": path_exposure(direct), "path": direct}
+	if best.cost - length < 1.0:
+		return best
+	var inside := path_danger(direct)
+	var limit := length * Cfg.DANGER_DETOUR + 4.0
+	for w: Vector3 in _waypoints(from, to, direct, limit):
 		var p1 := NavigationServer3D.map_get_path(map, from, w, true, layers)
 		var p2 := NavigationServer3D.map_get_path(map, w, to, true, layers)
 		if p1.is_empty() or p2.is_empty() or _flat_distance(p1[p1.size() - 1], w) > 0.5:
 			continue
 		var way := _path_length(p1) + _path_length(p2)
-		if way > length * Cfg.DANGER_DETOUR + 4.0:
+		if way > limit:
 			continue
-		var through := path_danger(p1) + path_danger(p2)
-		if through > inside * 0.3:
+		if inside > 0.3 and path_danger(p1) + path_danger(p2) > inside * 0.3:
 			continue  # the far side of the zone, reached through it: no detour
-		var cost := way + Cfg.DANGER_COST * through
-		if cost < best_cost:
-			best_cost = cost
-			best = w
+		var cost := way + _hazard(p1) + _hazard(p2)
+		if cost < best.cost - 0.5:
+			var whole := p1.duplicate()
+			whole.append_array(p2)
+			best = {"waypoint": w, "cost": cost, "exposed": path_exposure(p1) + path_exposure(p2), "path": whole}
 	return best
+
+
+# Waypoints worth trying: round the danger zone the direct path crosses most,
+# and hidden cover points not far off the way (covered approaches, flanks).
+func _waypoints(from: Vector3, to: Vector3, direct: PackedVector3Array, limit: float) -> Array[Vector3]:
+	var list: Array[Vector3] = []
+	var map := get_world_3d().navigation_map
+	if path_danger(direct) > 0.3:
+		var zone := Vector3.INF
+		var most := 0.0
+		for z: Dictionary in _danger:
+			var part := 0.0
+			for i in range(1, direct.size()):
+				part += _inside_circle(direct[i - 1], direct[i], z.pos, Cfg.DANGER_RADIUS)
+			if part > most:
+				most = part
+				zone = z.pos
+		var r := Cfg.DANGER_RADIUS + Cfg.DANGER_MARGIN
+		for k in 8:
+			var a := TAU * k / 8.0
+			var want := zone + Vector3(cos(a), 0.0, sin(a)) * r
+			var w := NavigationServer3D.map_get_closest_point(map, want)
+			if _flat_distance(w, want) <= 1.5 and not in_danger(w):
+				list.append(w)
+	var e := _exposure()
+	if e and push_left <= 0.0:
+		var near: Array = []
+		for c: Dictionary in _cover_points():
+			var p: Vector3 = c.pos
+			var around := _flat_distance(from, p) + _flat_distance(p, to)
+			if around > limit or e.is_exposed(p) or in_danger(p) or _flat_distance(p, to) < 2.0:
+				continue
+			near.append([around, p])
+		near.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+		for i in mini(near.size(), Cfg.ROUTE_WAYPOINTS):
+			list.append(near[i][1])
+	return list
+
+
+## The detour waypoint for walking from `from` to `to` (INF = the direct way
+## is fine; see route()).
+func _plan_detour(from: Vector3, to: Vector3) -> Vector3:
+	return route(from, to).waypoint
+
+
+# --- Hold and push ----------------------------------------------------------------------
+# A way on with more than EXPOSED_LIMIT m in the player's sight isn't walked
+# (unless the team pushes): the soldier holds at the last hidden spot before
+# it, peeking out to the edge of the sight line to return fire, until the
+# team brain (anti_camp.gd) orders a push together.
+
+## The team pushes: exposure ignored for `t` s.
+func start_push(t: float) -> void:
+	if state == State.DEAD:
+		return
+	push_left = t
+	holding = false
+	hold_time = 0.0
+	pushes += 1
+	if awareness == Aware.COMBAT and push_spot == Vector3.INF and flee_to == Vector3.INF and state != State.AIM:
+		_go(Tac.FIND)
+
+
+# Tac.MOVE, once a second: the way on to its cover has become too exposed
+# (new intel, a new exposure sweep) and it isn't holding or pushing.
+func _route_now_exposed(delta: float) -> bool:
+	_expose_check -= delta
+	if _expose_check > 0.0:
+		return false
+	_expose_check = 1.0
+	if holding or cover.is_empty():
+		return false
+	return not _too_exposed(cover.pos).is_empty()
+
+
+## For the cover search: the way to `to` is too much in sight (and not pushing).
+func _too_exposed(to: Vector3, any := false) -> Dictionary:
+	if push_left > 0.0 or _exposure() == null or push_spot != Vector3.INF or flee_to != Vector3.INF:
+		return {}
+	var r := route(global_position, to)
+	return r if r.exposed > (0.5 if any else Cfg.EXPOSED_LIMIT) else {}
+
+
+## A hold spot for the route (route()): HOLD_BACK m before its first point in
+## sight, peeking out just past it; already in sight: the nearest hidden
+## cover point. {} = none.
+func _hold_spot(r: Dictionary) -> Dictionary:
+	var e := _exposure()
+	var path: PackedVector3Array = r.path
+	if e == null or path.size() < 2:
+		return {}
+	var walked := 0.0
+	var first := -1.0
+	var samples: Array[Vector3] = []
+	var dists: Array[float] = []
+	for i in range(1, path.size()):
+		var a := path[i - 1]
+		var b := path[i]
+		var l := a.distance_to(b)
+		var steps := maxi(ceili(l / 0.5), 1)
+		for s in steps + 1:
+			var p := a.lerp(b, float(s) / steps)
+			var d := walked + l * s / steps
+			samples.append(p)
+			dists.append(d)
+			if first < 0.0 and e.is_exposed(p):
+				first = d
+		walked += l
+		if first >= 0.0:
+			break
+	if first < 0.0:
+		return {}
+	var map := get_world_3d().navigation_map
+	if first < 0.75:
+		# Already in sight: back to the nearest hidden cover point.
+		var best: Dictionary = {}
+		var best_d := 14.0
+		for c: Dictionary in _cover_points():
+			var owner_node: Variant = c.owner
+			if (owner_node != null and owner_node != self and is_instance_valid(owner_node)) or e.is_exposed(c.pos):
+				continue
+			var crowded := false
+			for m: Node in mates():
+				var mc: Dictionary = m.cover
+				crowded = crowded or (not mc.is_empty() and mc.owner == m and _flat_distance(mc.pos, c.pos) < Cfg.SQUAD_SPACING)
+			if crowded:
+				continue
+			var d := _flat_distance(global_position, c.pos)
+			if d < best_d:
+				best_d = d
+				best = c
+		if best.is_empty():
+			return {}
+		return {"pos": best.pos, "peek": best.peek, "normal": best.normal, "object": "hold", "low": best.low,
+				"eye": best.eye, "owner": self, "hold": true}
+	var hold_k := 0
+	var peek := samples[samples.size() - 1]
+	for k in samples.size():
+		if dists[k] <= first - Cfg.HOLD_BACK:
+			hold_k = k
+		if dists[k] >= first + 0.6 and peek == samples[samples.size() - 1]:
+			peek = samples[k]
+	# Not on top of a squad mate's spot: further back along the way.
+	var mate_spots: Array[Vector3] = []
+	for m: Node in mates():
+		var mc: Dictionary = m.cover
+		if not mc.is_empty() and mc.owner == m:
+			mate_spots.append(mc.pos)
+	while hold_k > 0:
+		var clear := true
+		for q in mate_spots:
+			clear = clear and _flat_distance(q, samples[hold_k]) >= Cfg.SQUAD_SPACING
+		if clear:
+			break
+		hold_k -= 1
+	var hold := samples[hold_k]
+	hold = NavigationServer3D.map_get_closest_point(map, hold)
+	peek = NavigationServer3D.map_get_closest_point(map, peek)
+	var away := hold - peek
+	away.y = 0.0
+	return {"pos": hold, "peek": peek, "normal": away.normalized() if away.length() > 0.01 else Vector3.FORWARD,
+			"object": "hold", "low": false, "eye": Cfg.EYE_HEIGHT, "owner": self, "hold": true}
 
 
 ## Every walk goes round the danger zones it knows (not the Commander's run
@@ -1692,7 +1931,7 @@ func is_holding_choke() -> bool:
 # wait (facing the player) until push_ready() or CHOKE_WAIT s, then go
 # through (CHOKE_PUSH_TIME s without checking). True while waiting.
 func _hold_at_choke(delta: float) -> bool:
-	if squad_id == 0:
+	if squad_id == 0 or push_left > 0.0:
 		return false
 	if _pushing_left > 0.0:
 		_pushing_left -= delta
@@ -1741,25 +1980,64 @@ func set_role(r: String, axis := Vector3.ZERO, spot := Vector3.INF) -> void:
 ## True if it could lob a grenade at `spot` now: in combat, not busy firing,
 ## GRENADE_RANGE m away, a clear line to a point above it.
 func can_throw_at(spot: Vector3) -> bool:
+	_throw_flight = 0.0
 	if state != State.CHASE or awareness != Aware.COMBAT or not _player_alive():
 		return false
 	var d := _flat_distance(global_position, spot)
 	if d < Cfg.GRENADE_RANGE.x or d > Cfg.GRENADE_RANGE.y:
 		return false
-	return _clear_view_to(spot + Vector3.UP * 2.5) or _clear_view_to(spot + Vector3.UP * 1.2)
+	# The normal arc, else higher lobs (over a wall, round a corner).
+	var flights: Array[float] = [_default_flight(d)]
+	for t: float in Cfg.GRENADE_LOBS:
+		flights.append(t)
+	var exclude := _sight_exclusions()
+	if _player:
+		exclude.append(_player.get_rid())
+	for t in flights:
+		if _arc_clear(_throw_from(spot), spot, t, exclude):
+			_throw_flight = t
+			return true
+	return false
 
 
-## Throws a grenade that lands at `spot` (anti_camp.gd decides when). A radio
-## blip goes with it.
+func _default_flight(d: float) -> float:
+	return lerpf(Cfg.GRENADE_FLIGHT.x, Cfg.GRENADE_FLIGHT.y, clampf(d / Cfg.GRENADE_RANGE.y, 0.0, 1.0))
+
+
+func _throw_from(spot: Vector3) -> Vector3:
+	var to := spot - global_position
+	to.y = 0.0
+	return global_position + Vector3.UP * stats.height * 0.9 + to.normalized() * 0.45
+
+
+# Nothing solid along the arc from `from` to `to` taking `flight` s (8 steps,
+# the last tenth left out: it comes down on the floor there).
+func _arc_clear(from: Vector3, to: Vector3, flight: float, exclude: Array[RID]) -> bool:
+	var g: float = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
+	var v := EnemyGrenade.launch_velocity(from, to + Vector3.UP * 0.1, flight, g)
+	var space := get_world_3d().direct_space_state
+	var prev := from
+	for i in range(1, 9):
+		var t := flight * 0.9 * i / 8.0
+		var p := from + v * t + Vector3.DOWN * 0.5 * g * t * t
+		var q := PhysicsRayQueryParameters3D.create(prev, p, 1, exclude)
+		if not space.intersect_ray(q).is_empty():
+			return false
+		prev = p
+	return true
+
+
+## Throws a grenade that lands at `spot` (anti_camp.gd decides when, after
+## can_throw_at found a clear arc). A radio blip goes with it.
 func throw_grenade(spot: Vector3) -> bool:
 	var main := get_tree().current_scene
 	if main == null or state == State.DEAD:
 		return false
 	var to := spot - global_position
 	to.y = 0.0
-	var from: Vector3 = global_position + Vector3.UP * stats.height * 0.9 + to.normalized() * 0.45
-	var flight := lerpf(Cfg.GRENADE_FLIGHT.x, Cfg.GRENADE_FLIGHT.y,
-			clampf(to.length() / Cfg.GRENADE_RANGE.y, 0.0, 1.0))
+	var from := _throw_from(spot)
+	var flight := _throw_flight if _throw_flight > 0.0 else _default_flight(to.length())
+	_throw_flight = 0.0
 	var g := EnemyGrenade.new()
 	g.thrower = self
 	g.victim = _player
@@ -1774,6 +2052,60 @@ func throw_grenade(spot: Vector3) -> bool:
 	if _tree:
 		_tree.set(P_FIRE, AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 	return true
+
+
+# --- Debug view (Settings > Debug: AI view) ---------------------------------------
+
+## What it is doing, in a word (the debug label; tests).
+func ai_state_name() -> String:
+	if state == State.DEAD:
+		return ""
+	if flee_to != Vector3.INF:
+		return "flee"
+	match awareness:
+		Aware.UNAWARE:
+			return "patrol"
+		Aware.SUSPICIOUS:
+			return "investigate"
+		Aware.SEARCH:
+			return "search"
+	if push_spot != Vector3.INF:
+		return "push (zone)"
+	if push_left > 0.0:
+		return "push"
+	if holding:
+		return "hold"
+	if role != "":
+		return role
+	if is_holding_choke():
+		return "wait (door)"
+	return "fight"
+
+
+func _update_debug_label(delta: float) -> void:
+	if not Settings.debug_ai:
+		if _debug_label:
+			_debug_label.visible = false
+		return
+	_debug_timer -= delta
+	if _debug_timer > 0.0 and _debug_label:
+		return
+	_debug_timer = 0.25
+	if _debug_label == null:
+		_debug_label = make_icon()
+		_debug_label.name = "AIDebugLabel"
+		_debug_label.font_size = 36
+		_debug_label.modulate = Color(0.6, 1.0, 0.7)
+		add_child(_debug_label)
+	var text := ai_state_name()
+	if text != "" and awareness == Aware.COMBAT:
+		text += " · %s" % Tac.keys()[tac].to_lower()
+		if squad_id != 0:
+			text += " · sq%d" % squad_id
+	_debug_label.text = text
+	_debug_label.visible = text != ""
+	_debug_label.position.y = stats.height + Cfg.ICON_HEIGHT + 0.3 - 0.6 * _crouch_amount
+
 
 
 # --- Turning --------------------------------------------------------------------
@@ -2277,7 +2609,13 @@ func _fire() -> void:
 	var tv: Vector3 = tgt.get("velocity") if tgt.get("velocity") is Vector3 else Vector3.ZERO
 	var speed := Vector2(tv.x, tv.z).length()
 	var target := chest
-	if randf() > hit_chance(_flat_distance(global_position, tgt.global_position), speed):
+	var chance := hit_chance(_flat_distance(global_position, tgt.global_position), speed)
+	var team := _team()
+	if tgt == _player and team:
+		# A player standing still and firing gets easier to hit (anti_camp.gd still_bonus).
+		chance += maxf(Cfg.HIT_NEAR - chance, 0.0) * Cfg.STILL_GAIN * team.still_bonus()
+		team.on_soldier_fired(self)
+	if randf() > chance:
 		var side := (chest - from).cross(Vector3.UP).normalized()
 		target += side * randf_range(Cfg.MISS_OFFSET.x, Cfg.MISS_OFFSET.y) * (1.0 if randf() < 0.5 else -1.0) \
 				+ Vector3.UP * randf_range(-0.3, 0.6)
@@ -2287,6 +2625,17 @@ func _fire() -> void:
 		mask |= (tgt as CollisionObject3D).collision_layer
 	var q := PhysicsRayQueryParameters3D.create(from, from + dir * Cfg.SHOT_RANGE, mask, _sight_exclusions())
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if not hit.is_empty() and hit.collider is StaticBody3D and from.distance_to(hit.position) < MUZZLE_BLOCKED:
+		# Peeking at a corner, the eyes see past it but the muzzle is still
+		# behind it: the bullet goes from the eyes' line instead (same aim).
+		var eye: Vector3 = global_position + Vector3.UP * stats.height * 0.85
+		var eye_dir := (target - eye).normalized()
+		var q2 := PhysicsRayQueryParameters3D.create(eye, eye + eye_dir * Cfg.SHOT_RANGE, mask, _sight_exclusions())
+		var hit2 := get_world_3d().direct_space_state.intersect_ray(q2)
+		if hit2.is_empty() or eye.distance_to(hit2.position) > MUZZLE_BLOCKED:
+			hit = hit2
+			dir = eye_dir
+			from = eye
 	var end := from + dir * Cfg.SHOT_RANGE
 	var hit_player := false
 	if not hit.is_empty():
@@ -2302,8 +2651,8 @@ func _fire() -> void:
 	shots_fired += 1
 	if _tree:
 		_tree.set(P_FIRE, AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
-	_launch_tracer(from, end)
-	_muzzle_flash.global_position = from
+	_launch_tracer(_muzzle.global_position, end)
+	_muzzle_flash.global_position = _muzzle.global_position
 	_muzzle_flash.scale = Vector3.ONE * randf_range(0.8, 1.2)
 	_muzzle_flash.visible = true
 	_flash_left = Cfg.FLASH_TIME

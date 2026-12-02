@@ -16,7 +16,7 @@ extends SceneTree
 const Weapons := preload("res://weapon_stats.gd")
 const Cfg := preload("res://attachments_config.gd")
 const Progression := preload("res://progression_config.gd")
-const SETTINGS_PATH := "user://settings.cfg"
+const SETTINGS_PATH := "user://test_sandbox/settings.cfg"
 const PLATFORM := Vector3(0, 60, 0)
 ## Reflex sights: the reticle within this of the screen centre (degrees).
 const ALIGN_FP := 0.25   # (the Pistol keeps its idle breathing)

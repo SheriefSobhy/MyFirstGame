@@ -16,6 +16,7 @@ rem Keep Godot from importing the exported files back into the project.
 if not exist builds\.gdignore type nul > builds\.gdignore
 
 set "FAILED="
+call tools\stamp_build.bat
 
 echo === Exporting Android APK to builds\DeadPerimeter.apk ===
 if exist builds\DeadPerimeter.apk del /q builds\DeadPerimeter.apk
@@ -34,6 +35,9 @@ if errorlevel 1 (
 ) else if not exist builds\windows\DeadPerimeter.exe (
     set "FAILED=%FAILED% Windows"
 )
+
+rem Back to the "dev" label in the working tree (the builds keep theirs).
+git checkout -- build_info.gd
 
 if defined FAILED (
     echo === Export failed for:%FAILED% ===

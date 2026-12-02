@@ -134,11 +134,26 @@ Play → choose a mode (`maps.gd` `MODES`) → choose a map. Both modes on all
 
 - **Anti-camping** (numbers in `soldiers_config.gd` "Entrances", "Squads",
   "Danger zones", "Anti-camping"; test `test_anti_camp`):
-  - Danger zones (`tactical_soldier.gd`): a death or heavy fire marks a
-    circle for every soldier within RADIO_RANGE (45 s): no cover in it,
-    `_walk_to` goes via a detour waypoint when crossing costs more
-    (`path_cost`, `_plan_detour`), sweeps / searches skip it.
-  - `soldiers/anti_camp.gd` (child of the mode, missions too): within 6 m
+  - Team brain `soldiers/anti_camp.gd` (`mode.anti_camp`, missions too):
+    a death or a heard player gunshot gives EVERY soldier a rough position
+    (`report_player`, INTEL_ERROR, not through walls); unaware ones go into
+    combat, later arrivals are `brief`ed (zones + combat) while the intel is
+    valid (30 s, or as long as the player stays at that spot).
+  - Danger zones: a death or heavy fire marks a circle map-wide (45 s,
+    `share_danger`): no cover in it, sweeps / searches skip it.
+  - Exposure (`soldiers/exposure_map.gd`, `mode.exposure`): navmesh cells
+    in sight of the team's estimate, re-swept every 1 s (120 rays / frame).
+    `tactical_soldier.gd route()` = length + danger + exposure cost, via a
+    waypoint (danger ring or hidden cover point) when cheaper.
+  - Hold and push: a way on with > EXPOSED_LIMIT m in sight isn't walked;
+    the soldier holds HOLD_BACK m before it (`holding`, synthetic cover
+    whose peek is the edge of the sight line), returns fire, throws
+    grenades (arc or higher lobs, `can_throw_at`); the team pushes together
+    (`start_push`, `push_left`) after HOLD_MIN with 2+ holders, a flanker's
+    shot, or HOLD_MAX.
+  - Stationary player: still + firing ramps the hit chance over STILL_RAMP s
+    (`still_bonus`, x1.5 aiming) towards HIT_NEAR; moving resets it.
+  - Camping (same node): within 6 m
     for 20 s + 2 kills = one `role` "suppress" (bursts at the spot from its
     cover, walls stop them), the rest "flank" (cover off the kill line), a
     grenade (`soldiers/enemy_grenade.gd`, HUD warning in
@@ -148,6 +163,12 @@ Play → choose a mode (`maps.gd` `MODES`) → choose a map. Both modes on all
     wave's, BEHIND_CHANCE behind). Mission soldiers are paired on spawn
     (`_pair_squad`). Mates: cover SQUAD_SPACING apart, no single file, at a
     chokepoint (`choke_at`) one goes through while a mate covers (`push_ready`).
+  - Settings > "Debug: AI view" (`Settings.debug_ai`): each soldier's
+    `ai_state_name()` over its head, team / camping / danger text on the
+    HUD and red rings on the danger zones.
+  - `test_anti_camp -- --map yard alley` runs only the playtest case: the
+    player still in the Yard side alley, a simulated sniper; fails on
+    soldiers walking into the sightline one by one.
 - **Dropped weapons** (Combat waves and missions): soldiers carry an AK, SMG
   or Assault Rifle (`soldiers_config.gd` DROP_*, unlocked ones only) and drop
   it on death (`soldiers/weapon_drop.gd`). Walking over: ammo if owned, else it
@@ -324,8 +345,13 @@ Tests: `test_progression`, `test_economy`, `test_game_loop`, `test_maps`,
 `test_training`, `test_touch`, `test_soldiers`, `test_missions`, `test_drops`, `test_tps`, `test_attachments`, `test_motion`, `test_anti_camp`, `test_navigation` (run that one with `--fixed-fps 60`). Most accept `-- --shots <folder>`
 (without `--headless`) to save screenshots for a visual check.
 
-- Under a tool script, `Progress` starts empty and saves to
-  `user://progress_test.cfg`, so tests never touch real progress.
+- **Test sandbox** (`test_sandbox.gd`): under a tool script every save
+  goes to `user://test_sandbox/` (settings.cfg, save.cfg,
+  progress_test.cfg), never the real files, even if a test is killed.
+  At start the real settings.cfg is copied in (read only); with the
+  environment variable `DP_TEST_DEFAULTS=1` it isn't (default settings).
+  Tests' own backups use the sandbox paths too.
+- Under a tool script, `Progress` starts empty (sandbox progress_test.cfg).
   `Settings` also skips the tutorial, Auto measuring and the saved touch
   layout / left-handed / opacity under a tool script (a test can turn the
   tutorial on with `Settings.tutorial_done = false`). Dying offers a revive
@@ -333,7 +359,7 @@ Tests: `test_progression`, `test_economy`, `test_game_loop`, `test_maps`,
   map from map select goes through the loading screen (wait for the scene
   by name, not a fixed number of frames). Tests that
   need weapons/maps unlocked set `Progress.xp` (e.g. `xp_for_level(15)`).
-- Tests that write best scores back up and restore `user://save.cfg`.
+- Tests that write best scores back up and restore the sandbox save.cfg.
 - In test helpers, wait for `process_frame` as well as `physics_frame` after
   a scene change (it completes at the end of a process frame).
 - The navigation map belongs to the window, so a new map scene (or Retry)
@@ -615,6 +641,9 @@ GPU at 0.6 scale, CPU floor ~22 ms; High ~43 ms GPU = too heavy for it).
   `builds/windows/DeadPerimeter.exe` (git-ignored). No commit.
 - `publish.bat`: web export to `docs/`, commit everything, push (GitHub Pages).
 - `tools/rebake.bat`: lightmaps + navmeshes after level geometry changes.
+- Build label (main menu, bottom right): `build_info.gd` LABEL, "dev" in git;
+  `tools/stamp_build.bat` writes "<date> <short commit>[*]" before an export
+  (build_all.bat, publish.bat), which then put "dev" back.
 
 ## Lighting and atmosphere (yard, town, warehouse)
 
@@ -639,7 +668,7 @@ GPU at 0.6 scale, CPU floor ~22 ms; High ~43 ms GPU = too heavy for it).
   probes, shafts, glow, emergency lights. Auto uses the same switch.
 - **Draw calls**: the atmosphere stays <= 12 visible meshes per map at High
   (`test_maps`); `merge_shafts` (warehouse) joins same-looking shafts.
-- Tests read this PC's `settings.cfg` (quality, FPS cap), which can hide
-  failures: also run with `APPDATA` pointed at an empty folder (defaults:
-  High, 30 FPS).
+- Tests read (a sandbox copy of) this PC's `settings.cfg` (quality, FPS
+  cap), which can hide failures: also run with `DP_TEST_DEFAULTS=1`
+  (defaults: High, 30 FPS).
 - `map_shots.gd -- --shots <dir>` saves High and Low pictures per view.

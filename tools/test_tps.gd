@@ -11,7 +11,7 @@ const Weapons := preload("res://weapon_stats.gd")
 const Cfg := preload("res://tps/tps_config.gd")
 const MCfg := preload("res://anim/motion_config.gd")
 const Progression := preload("res://progression_config.gd")
-const SETTINGS_PATH := "user://settings.cfg"
+const SETTINGS_PATH := "user://test_sandbox/settings.cfg"
 const PLATFORM := Vector3(0, 60, 0)
 
 var main: Node
