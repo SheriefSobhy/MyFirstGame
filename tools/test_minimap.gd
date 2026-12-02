@@ -294,9 +294,18 @@ func _run() -> void:
 	tap.button_index = MOUSE_BUTTON_LEFT
 	tap.pressed = true
 	tap.position = fm.get_global_rect().get_center()
+	# A phone tap = a touch + the mouse click emulated from it, right after.
+	root.push_input(tap, true)
+	await frames(2)
+	check(fm.visible, "the tap's emulated mouse click doesn't close it straight away")
+	await wait(0.35)
 	root.push_input(tap, true)
 	await frames(2)
 	check(not fm.visible, "a tap closes it")
+	mm.tapped.emit()
+	await frames(2)
+	check(not fm.visible, "and that same tap landing on the minimap doesn't reopen it")
+	await wait(0.35)
 	var key := InputEventKey.new()
 	key.physical_keycode = KEY_M
 	key.keycode = KEY_M

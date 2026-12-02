@@ -6,8 +6,11 @@ extends Control
 
 const Cfg := preload("res://ui/minimap_config.gd")
 
+const TAP_DEBOUNCE_MS := 300
+
 var minimap: Control   # ui/minimap.gd: the picture, bounds and markers
 var close_button: Button
+var _changed_at := -100000   # msec of the last open / close
 
 
 func _init() -> void:
@@ -39,11 +42,23 @@ func open() -> void:
 	if minimap == null or not minimap.has_map():
 		return
 	visible = true
+	_changed_at = Time.get_ticks_msec()
 	queue_redraw()
 
 
 func close() -> void:
+	if visible:
+		_changed_at = Time.get_ticks_msec()
 	visible = false
+
+
+## A tap on the minimap. On a phone one tap arrives twice (the touch and the
+## mouse click emulated from it): the second must not close the map again
+## (nor a closing tap reopen it), so taps within TAP_DEBOUNCE of the last
+## change are ignored.
+func tap_open() -> void:
+	if Time.get_ticks_msec() - _changed_at >= TAP_DEBOUNCE_MS:
+		open()
 
 
 func toggle() -> void:
@@ -56,7 +71,8 @@ func toggle() -> void:
 func _gui_input(event: InputEvent) -> void:
 	if (event is InputEventMouseButton and event.pressed) or (event is InputEventScreenTouch and event.pressed):
 		accept_event()
-		close()
+		if Time.get_ticks_msec() - _changed_at >= TAP_DEBOUNCE_MS:
+			close()
 
 
 func _process(_delta: float) -> void:

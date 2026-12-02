@@ -164,7 +164,7 @@ func _build_minimap() -> void:
 	full_map.minimap = minimap
 	add_child(full_map)
 	move_child(full_map, pause_menu.get_index())
-	minimap.tapped.connect(full_map.open)
+	minimap.tapped.connect(full_map.tap_open)
 	# Touches on the minimap / full map are for them, not for looking round.
 	touch_controls.blockers.append(minimap)
 	touch_controls.blockers.append(full_map)
