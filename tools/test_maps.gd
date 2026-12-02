@@ -5,6 +5,7 @@ extends SceneTree
 ## With `-- --shots <folder>` (and without --headless) it also saves a
 ## screenshot of each map and of the map selection screen.
 
+const Sandbox := preload("res://test_sandbox.gd")
 const Maps := preload("res://maps.gd")
 
 var failures := 0
@@ -223,12 +224,12 @@ func _test_best_scores() -> void:
 			"each map keeps its own best")
 	check(settings.best_score == 300, "the menu shows the best over all maps")
 	var save := ConfigFile.new()
-	check(save.load(settings.SAVE_PATH) == OK and save.get_value("best_town", "score") == 300
+	check(save.load(Sandbox.path(settings.SAVE_PATH)) == OK and save.get_value("best_town", "score") == 300
 			and save.get_value("best_warehouse", "score") == 150, "bests are saved per map")
 	# Loading again keeps them, and an old single best becomes the yard's.
 	save.set_value("best", "score", 90)
 	save.set_value("best", "wave", 2)
-	save.save(settings.SAVE_PATH)
+	save.save(Sandbox.path(settings.SAVE_PATH))
 	settings.clear_bests()
 	settings._load()
 	check(settings.best_score_for("town") == 300 and settings.best_score_for("yard") == 90,

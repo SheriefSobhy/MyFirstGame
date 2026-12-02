@@ -4,6 +4,8 @@ A first-person wave-survival shooter in Godot 4.7 (GDScript). Ships to the web
 (GitHub Pages from `docs/`), Android (debug APK) and Windows.
 
 - Godot: `C:\Godot\Godot_v4.7.2-stable_win64_console.exe`
+- adb: `C:\Users\ssobhy\AppData\Local\Android\Sdk\platform-tools\adb.exe` (not on
+  PATH; the A24 shows up as `RK8W503KZPZ` in `adb devices`)
 - Renderer: GL Compatibility (web/desktop), Mobile on Android. Keep every
   effect working in Compatibility. Third-party assets are CC0, except the
   Mixamo characters/arms, the CC BY 4.0 Sketchfab guns and the CGTrader backpack (CREDITS.md). Raw art goes in `art_source/`

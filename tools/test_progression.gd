@@ -11,6 +11,7 @@ extends SceneTree
 ## with code 1 if anything failed. With `-- --shots <folder>` (and without
 ## --headless) it also saves screenshots of the new screens.
 
+const Sandbox := preload("res://test_sandbox.gd")
 const Config := preload("res://progression_config.gd")
 const Weapons := preload("res://weapon_stats.gd")
 const Maps := preload("res://maps.gd")
@@ -50,7 +51,7 @@ func _run() -> void:
 	settings = root.get_node("Settings")
 	var debug_unlock: bool = settings.debug_unlock_all
 	settings.debug_unlock_all = false
-	_saved_bests = FileAccess.get_file_as_bytes(settings.SAVE_PATH) if FileAccess.file_exists(settings.SAVE_PATH) else null
+	_saved_bests = FileAccess.get_file_as_bytes(Sandbox.path(settings.SAVE_PATH)) if FileAccess.file_exists(Sandbox.path(settings.SAVE_PATH)) else null
 	_real_save_time = FileAccess.get_modified_time(REAL_SAVE) if FileAccess.file_exists(REAL_SAVE) else 0
 	check(progress.save_path == progress.TEST_SAVE_PATH, "tests save to their own file (%s)" % progress.save_path)
 
@@ -630,9 +631,9 @@ func _screenshot(file_name: String) -> void:
 
 func _restore_bests() -> void:
 	if _saved_bests == null:
-		DirAccess.remove_absolute(settings.SAVE_PATH)
+		DirAccess.remove_absolute(Sandbox.path(settings.SAVE_PATH))
 	else:
-		var f := FileAccess.open(settings.SAVE_PATH, FileAccess.WRITE)
+		var f := FileAccess.open(Sandbox.path(settings.SAVE_PATH), FileAccess.WRITE)
 		f.store_buffer(_saved_bests)
 		f.close()
 	settings.clear_bests()

@@ -11,6 +11,7 @@ extends SceneTree
 # preloads would compile before.
 var AutoQuality: GDScript
 var LoadingScreen: GDScript
+const Sandbox := preload("res://test_sandbox.gd")
 const Maps := preload("res://maps.gd")
 const Economy := preload("res://economy.gd")
 var TOUCH_SCENE: PackedScene
@@ -82,7 +83,7 @@ func _test_settings() -> void:
 	settings.auto_quality = settings.Quality.MEDIUM
 	settings.save_settings()
 	var cfg := ConfigFile.new()
-	check(cfg.load(settings.SETTINGS_PATH) == OK and cfg.get_value("graphics", "fps_cap") == 30
+	check(cfg.load(Sandbox.path(settings.SETTINGS_PATH)) == OK and cfg.get_value("graphics", "fps_cap") == 30
 			and cfg.get_value("controls", "left_handed") == true
 			and is_equal_approx(cfg.get_value("controls", "touch_opacity"), 0.5)
 			and cfg.get_value("graphics", "quality") == settings.Quality.AUTO
@@ -208,7 +209,7 @@ func _test_settings_menu() -> void:
 	ed.done_button.pressed.emit()
 	check(not ed.visible, "Done closes the editor")
 	var cfg := ConfigFile.new()
-	cfg.load(settings.SETTINGS_PATH)
+	cfg.load(Sandbox.path(settings.SETTINGS_PATH))
 	check(cfg.get_value("controls", "touch_layout", {}).has("jump"), "the layout is saved")
 	sm.customize_button.pressed.emit()
 	ed.reset_button.pressed.emit()

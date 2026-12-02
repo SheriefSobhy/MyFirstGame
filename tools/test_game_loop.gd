@@ -5,6 +5,7 @@ extends SceneTree
 ## Prints PASS/FAIL per check and exits with code 1 if anything failed.
 ## Your saved settings and best score are backed up and restored afterwards.
 
+const Sandbox := preload("res://test_sandbox.gd")
 const MENU := "res://ui/main_menu.tscn"
 
 var failures := 0
@@ -81,7 +82,7 @@ func _test_settings(settings: Node) -> void:
 	settings.set_value("quality", 0)
 	settings.save_settings()
 	var cfg := ConfigFile.new()
-	check(cfg.load(settings.SETTINGS_PATH) == OK, "settings saved to user://")
+	check(cfg.load(Sandbox.path(settings.SETTINGS_PATH)) == OK, "settings saved to user://")
 	check(cfg.get_value("audio", "master_volume") == 0.5 and cfg.get_value("audio", "music_volume") == 0.0
 			and cfg.get_value("controls", "look_sensitivity") == 2.0 and cfg.get_value("graphics", "quality") == 0,
 			"saved settings have the right values")
@@ -208,7 +209,7 @@ func _test_game_over(main: Node, settings: Node) -> void:
 	check(hud.best_label.text == "New best score!", "first run is a new best")
 	check(not hud.pause_button.visible, "no pause button on Game Over")
 	var save := ConfigFile.new()
-	check(save.load(settings.SAVE_PATH) == OK and save.get_value("best_yard", "score") == score,
+	check(save.load(Sandbox.path(settings.SAVE_PATH)) == OK and save.get_value("best_yard", "score") == score,
 			"best score saved to user:// for the yard")
 
 	# Retry: a fresh run that ends with a lower score.
