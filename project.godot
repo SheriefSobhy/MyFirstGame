@@ -25,6 +25,7 @@ general/text_to_speech=true
 [autoload]
 
 Settings="*res://settings.gd"
+SafeArea="*res://safe_area.gd"
 Music="*res://music.gd"
 Progress="*res://progress.gd"
 

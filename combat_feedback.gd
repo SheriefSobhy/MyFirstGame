@@ -71,6 +71,7 @@ var _heart_sound: AudioStreamPlayer
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	set_meta("safe_ignore", true)  # screen centre = the aim point
 	mouse_filter = MOUSE_FILTER_IGNORE
 	process_mode = PROCESS_MODE_PAUSABLE  # the heartbeat stops in the pause menu
 

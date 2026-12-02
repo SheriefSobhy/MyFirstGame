@@ -46,6 +46,8 @@ var debug_ai := false         # playtests: each soldier's state above its head, 
 var debug_unlock_all := false # testing: every weapon from the start, every level unlock (weapons, maps)
 var left_handed := false     # touch controls mirrored: joystick right, buttons left
 var touch_opacity := 1.0     # touch buttons and joystick
+var hud_edge_margin := 0.0   # extra HUD margin on every edge (share of the screen, 0 .. SafeArea.MAX_EDGE_MARGIN): curved screen edges
+var debug_notch := "off"     # "off" / "left" / "right": a fake notch to test the safe area (PC, phones without one)
 ## "fpp" (first person) or "tpp" (third person over the shoulder, tps/).
 var camera_mode := "fpp"
 ## "new" (Pro Rifle Pack motion: anim/, tps_character / tactical_soldier new
@@ -186,6 +188,7 @@ func save_settings() -> void:
 	cfg.set_value("controls", "look_sensitivity", look_sensitivity)
 	cfg.set_value("controls", "left_handed", left_handed)
 	cfg.set_value("controls", "touch_opacity", touch_opacity)
+	cfg.set_value("controls", "hud_edge_margin", hud_edge_margin)
 	cfg.set_value("controls", "touch_layout", touch_layout)
 	cfg.set_value("controls", "camera", camera_mode)
 	for key: String in tps_cam:
@@ -201,6 +204,7 @@ func save_settings() -> void:
 	cfg.set_value("gameplay", "tutorial_done", tutorial_done)
 	cfg.set_value("debug", "unlock_all", debug_unlock_all)
 	cfg.set_value("debug", "ai_view", debug_ai)
+	cfg.set_value("debug", "notch", debug_notch)
 	cfg.save(Sandbox.path(SETTINGS_PATH))
 
 
@@ -277,6 +281,7 @@ func _load() -> void:
 		if not _under_test():  # tests expect the default touch layout
 			left_handed = bool(cfg.get_value("controls", "left_handed", left_handed))
 			touch_opacity = clampf(cfg.get_value("controls", "touch_opacity", touch_opacity), MIN_TOUCH_OPACITY, 1.0)
+			hud_edge_margin = clampf(float(cfg.get_value("controls", "hud_edge_margin", hud_edge_margin)), 0.0, 0.05)
 			touch_layout = _clean_layout(cfg.get_value("controls", "touch_layout", {}))
 			# Tests start in first person (test_tps switches on its own).
 			camera_mode = "tpp" if str(cfg.get_value("controls", "camera", "fpp")) == "tpp" else "fpp"
@@ -298,6 +303,9 @@ func _load() -> void:
 			tutorial_done = bool(cfg.get_value("gameplay", "tutorial_done", tutorial_done))
 		debug_unlock_all = bool(cfg.get_value("debug", "unlock_all", debug_unlock_all))
 		debug_ai = bool(cfg.get_value("debug", "ai_view", debug_ai))
+		debug_notch = str(cfg.get_value("debug", "notch", debug_notch))
+		if not debug_notch in ["off", "left", "right"]:
+			debug_notch = "off"
 	var save := ConfigFile.new()
 	if save.load(Sandbox.path(SAVE_PATH)) == OK:
 		for section in save.get_sections():

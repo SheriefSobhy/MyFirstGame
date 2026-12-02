@@ -141,7 +141,7 @@ func _on_size(value: float) -> void:
 		touch.place_button(b, touch._button_center(b), value)
 
 
-## Moves a button so its centre is at `pos` (screen coordinates).
+## Moves a button so its centre is at `pos` (relative to the safe area corner).
 func move_button(button_name: String, pos: Vector2) -> void:
 	touch.place_button(button_name, pos, touch._button_scale(button_name))
 
@@ -150,16 +150,16 @@ func move_button(button_name: String, pos: Vector2) -> void:
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
-			var b: String = touch._button_at(event.position)
+			var b: String = touch._button_at(event.position - touch.position)
 			if b != "":
 				select(b)
 				_dragging = true
-				_drag_offset = touch._button_center(b) - event.position
+				_drag_offset = touch._button_center(b) - (event.position - touch.position)
 		else:
 			_dragging = false
 		accept_event()
 	elif event is InputEventMouseMotion and _dragging:
-		move_button(touch.edit_selected, event.position + _drag_offset)
+		move_button(touch.edit_selected, event.position - touch.position + _drag_offset)
 		accept_event()
 
 

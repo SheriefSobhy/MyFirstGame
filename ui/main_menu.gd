@@ -63,6 +63,7 @@ func _add_build_label() -> void:
 
 
 func _ready() -> void:
+	SafeArea.watch(self)
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	title_label.text = ProjectSettings.get_setting("application/config/name", "Dead Perimeter")

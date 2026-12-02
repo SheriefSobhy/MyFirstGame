@@ -63,6 +63,7 @@ static func go(tree: SceneTree, map: Dictionary) -> void:
 
 
 func _ready() -> void:
+	SafeArea.watch(self)
 	get_tree().paused = false
 	var map: Dictionary = target if not target.is_empty() else Maps.LIST[0]
 	_path = map.scene
