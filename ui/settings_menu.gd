@@ -20,7 +20,11 @@ var camera_tuning: CameraTuning          # made the first time it opens
 var left_handed_button: CheckButton
 var customize_button: Button
 var tutorial_button: Button
+var margin_slider: HSlider
+var margin_value: Label
+var notch_button: Button
 
+const SafeAreaCfg := preload("res://safe_area.gd")
 const QUALITY_HINTS := [
 	"No shadows, no fog, half resolution. Fastest.",
 	"Hard shadows, fog, reduced resolution.",
@@ -177,6 +181,33 @@ func _build_extra_rows() -> void:
 	box.add_child(controls_row)
 	box.move_child(controls_row, cam_row.get_index() + 1)
 
+	# HUD edge margin: extra room on every screen edge (curved screen edges).
+	var margin_row := HBoxContainer.new()
+	margin_row.name = "HudMarginRow"
+	margin_row.add_theme_constant_override("separation", 14)
+	var margin_label := Label.new()
+	margin_label.text = "HUD edge margin"
+	margin_label.custom_minimum_size = Vector2(230, 0)
+	margin_row.add_child(margin_label)
+	margin_slider = HSlider.new()
+	margin_slider.name = "HudMarginSlider"
+	margin_slider.min_value = 0.0
+	margin_slider.max_value = SafeAreaCfg.MAX_EDGE_MARGIN * 100.0
+	margin_slider.step = 0.5
+	margin_slider.custom_minimum_size = Vector2(0, 44)
+	margin_slider.size_flags_horizontal = SIZE_EXPAND_FILL
+	margin_slider.size_flags_vertical = SIZE_SHRINK_CENTER
+	margin_slider.tooltip_text = "Moves the buttons and HUD away from the screen edges (for curved screens). The notch is avoided on its own."
+	margin_slider.value_changed.connect(func(v: float) -> void:
+		Settings.set_value("hud_edge_margin", v / 100.0)
+		margin_value.text = "%d%%" % roundi(v))
+	margin_row.add_child(margin_slider)
+	margin_value = Label.new()
+	margin_value.custom_minimum_size = Vector2(60, 0)
+	margin_row.add_child(margin_value)
+	box.add_child(margin_row)
+	box.move_child(margin_row, controls_row.get_index() + 1)
+
 	# A debug option under the others: only shown with "Debug: all weapons & attachments" on.
 	tuning_button = Button.new()
 	tuning_button.name = "DebugCameraTuning"
@@ -203,6 +234,22 @@ func _build_extra_rows() -> void:
 	box.add_child(ai_row)
 	box.move_child(ai_row, box.get_node("BottomRow").get_index() + 1)
 	toggles["debug_ai"] = ai
+	# Debug: Simulate notch (a fake safe area on one side, for the PC / phones without a notch).
+	var notch_row := HBoxContainer.new()
+	notch_row.name = "DebugNotchRow"
+	notch_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	notch_button = Button.new()
+	notch_button.name = "DebugNotch"
+	notch_button.custom_minimum_size = Vector2(420, 56)
+	notch_button.add_theme_font_size_override("font_size", 20)
+	notch_button.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
+	notch_button.pressed.connect(func() -> void:
+		var modes: Array = ["off", "left", "right"]
+		Settings.set_value("debug_notch", modes[(modes.find(Settings.debug_notch) + 1) % modes.size()])
+		_refresh_notch_button())
+	notch_row.add_child(notch_button)
+	box.add_child(notch_row)
+	box.move_child(notch_row, ai_row.get_index() + 1)
 
 
 func open() -> void:
@@ -293,6 +340,9 @@ func _refresh() -> void:
 	for i in fps_buttons.size():
 		fps_buttons[i].set_pressed_no_signal(Settings.FPS_CAPS[i] == Settings.fps_cap)
 	left_handed_button.set_pressed_no_signal(Settings.left_handed)
+	margin_slider.set_value_no_signal(Settings.hud_edge_margin * 100.0)
+	margin_value.text = "%d%%" % roundi(margin_slider.value)
+	_refresh_notch_button()
 	camera_buttons[0].set_pressed_no_signal(Settings.camera_mode != "tpp")
 	camera_buttons[1].set_pressed_no_signal(Settings.camera_mode == "tpp")
 	anim_buttons[0].set_pressed_no_signal(Settings.new_animations())
@@ -320,3 +370,7 @@ func _refresh_labels() -> void:
 	quality_hint.text = hint
 	tutorial_button.text = "Tutorial: next match" if not Settings.tutorial_done else "Replay Tutorial"
 	tutorial_button.disabled = not Settings.tutorial_done
+
+
+func _refresh_notch_button() -> void:
+	notch_button.text = "Debug: Simulate notch (%s)" % {"off": "off", "left": "left side", "right": "right side"}[Settings.debug_notch]

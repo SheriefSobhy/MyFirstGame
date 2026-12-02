@@ -13,6 +13,9 @@ extends Control
 ## A tap on the HUD's weapon panel opens the attachment panel (a finger that
 ## starts there and drags off still looks around).
 ##
+## Positions are local to this node, which safe_area.gd shrinks to the safe area:
+## buttons, stick and Customize Controls spots are measured from its edges.
+##
 ## Layout: buttons can be moved and resized (Settings > Customize Controls,
 ## ui/controls_editor.gd, saved in Settings.touch_layout), the whole set can
 ## be mirrored for left-handed players (Settings.left_handed: joystick on the
@@ -102,6 +105,7 @@ var _switch_time := 0.0        # seconds the Switch button has been held
 
 
 func _ready() -> void:
+	set_meta("safe_shrink", true)  # positions are measured from the safe area edges (safe_area.gd)
 	visible = force_show or DisplayServer.is_touchscreen_available()
 	resized.connect(queue_redraw)
 	Settings.changed.connect(queue_redraw)
@@ -122,12 +126,12 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventScreenTouch:
 		if event.pressed:
-			_touch_down(event.index, event.position)
+			_touch_down(event.index, event.position - global_position)
 		else:
-			_touch_up(event.index, event.position)
+			_touch_up(event.index, event.position - global_position)
 		queue_redraw()
 	elif event is InputEventScreenDrag:
-		_touch_drag(event.index, event.position)
+		_touch_drag(event.index, event.position - global_position)
 
 
 func _touch_down(index: int, pos: Vector2) -> void:
@@ -142,7 +146,7 @@ func _touch_down(index: int, pos: Vector2) -> void:
 # A role another finger already holds is never taken over.
 func _press(pos: Vector2) -> String:
 	for blocker in blockers:
-		if is_instance_valid(blocker) and blocker.is_visible_in_tree() and blocker.get_global_rect().has_point(pos):
+		if is_instance_valid(blocker) and blocker.is_visible_in_tree() and blocker.get_global_rect().has_point(pos + global_position):
 			return ""
 	var button := _button_at(pos)
 	if _fingers.has(button):
@@ -218,7 +222,7 @@ func _touch_up(index: int, pos: Vector2) -> void:
 
 
 func _on_weapon_panel(pos: Vector2) -> bool:
-	return weapon_panel != null and weapon_panel.is_visible_in_tree() and weapon_panel.get_global_rect().has_point(pos)
+	return weapon_panel != null and weapon_panel.is_visible_in_tree() and weapon_panel.get_global_rect().has_point(pos + global_position)
 
 
 func _touch_drag(index: int, pos: Vector2) -> void:
@@ -389,6 +393,9 @@ func _button_center(button_name: String) -> Vector2:
 	if layout.has("pos"):
 		var o: Vector2 = layout.pos
 		p = Vector2(o.x if o.x >= 0.0 else size.x + o.x, size.y + o.y)
+		# A spot saved on a bigger screen (or before a margin) is pulled back on screen.
+		var r := _button_radius(button_name)
+		p = p.clamp(Vector2(r, r), (size - Vector2(r, r)).max(Vector2(r, r)))
 	return _mirror(p)
 
 

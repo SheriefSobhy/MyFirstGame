@@ -63,6 +63,7 @@ var _mission_list: VBoxContainer
 
 
 func _ready() -> void:
+	SafeArea.watch(self)
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_mode_cards = _row("ModeCards")

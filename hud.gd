@@ -114,6 +114,10 @@ var _sight := "iron"
 
 
 func _ready() -> void:
+	SafeArea.watch(self)
+	# Centred on the screen, not on the safe area: the aim point.
+	for n in [crosshair, $AimDot]:
+		n.set_meta("safe_ignore", true)
 	damage_flash.visible = false  # shown only while it flashes (flash_damage)
 	feedback = CombatFeedback.new()
 	feedback.name = "CombatFeedback"
@@ -296,13 +300,13 @@ func end_revive() -> void:
 # the break), the shop itself and the cash line on the Game Over screen.
 func _build_economy_hud() -> void:
 	cash_label = _hud_label(24, COLOR_CASH)
-	cash_label.position = Vector2(16, 40)
+	cash_label.position = Vector2(LEFT_X, 40)
 	cash_label.text = "$0"
 	_cash_pop = _hud_label(20, COLOR_CASH)
-	_cash_pop.position = Vector2(16, 80)
+	_cash_pop.position = Vector2(LEFT_X, 80)
 	_cash_pop.modulate.a = 0.0
 	_powerup_box = VBoxContainer.new()
-	_powerup_box.position = Vector2(16, 116)
+	_powerup_box.position = Vector2(LEFT_X, 116)
 	_powerup_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_powerup_box)
 	for kind: String in ["double_points", "insta_kill"]:
@@ -374,6 +378,9 @@ func _build_economy_hud() -> void:
 
 # --- Progression: level-ups, missions, achievements, stars -------------------
 
+## The top left stack (FPS, cash, power-ups) starts right of the minimap room.
+const SafeAreaCfg := preload("res://safe_area.gd")
+const LEFT_X := SafeAreaCfg.MINIMAP_SIZE + SafeAreaCfg.MINIMAP_GAP * 2.0
 const COLOR_GOLD := Color(1.0, 0.8, 0.35)
 const LEVEL_UP_TIME := 3.0
 const TOAST_TIME := 3.5
@@ -385,7 +392,7 @@ func _build_progress_hud() -> void:
 	_toast_box.anchor_right = 1.0
 	_toast_box.offset_left = -470
 	_toast_box.offset_right = -16
-	_toast_box.offset_top = 110
+	_toast_box.offset_top = LEFT_X
 	_toast_box.add_theme_constant_override("separation", 8)
 	_toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_toast_box)
@@ -557,7 +564,7 @@ func set_cash(cash: int, gained := 0) -> void:
 	if gained <= 0:
 		return
 	_cash_pop.text = "+$%d" % gained
-	_cash_pop.position = Vector2(16, 80)
+	_cash_pop.position = Vector2(LEFT_X + SafeArea.insets.x, 80)
 	_cash_pop.modulate.a = 1.0
 	if _cash_pop_tween:
 		_cash_pop_tween.kill()
