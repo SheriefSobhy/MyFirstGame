@@ -347,6 +347,15 @@ Tests: `test_progression`, `test_economy`, `test_game_loop`, `test_maps`,
 `test_training`, `test_touch`, `test_soldiers`, `test_missions`, `test_drops`, `test_tps`, `test_attachments`, `test_motion`, `test_anti_camp`, `test_navigation` (run that one with `--fixed-fps 60`). Most accept `-- --shots <folder>`
 (without `--headless`) to save screenshots for a visual check.
 
+- **Known intermittent failures** (not caused by settings; also seen before the
+  perf pass): `test_navigation` "no enemy stuck" at far-corner player spots
+  (yard 26,-23; town 22.5,-22.4; warehouse -15.4,+-12.5): bosses too wide for a
+  gap wait and enemies jam behind them (~1 run in 3 with defaults, more often
+  with this PC's settings); `test_motion` "soldier on the slope: feet on the
+  ground" (toes ~5 cm high, rare); `test_soldiers` damage direction indicator
+  (town); `test_anti_camp` warehouse "from behind" ratio. Re-run before
+  assuming a regression. Tests read saves through `Sandbox.path()`, never the
+  raw `user://` path.
 - **Test sandbox** (`test_sandbox.gd`): under a tool script every save
   goes to `user://test_sandbox/` (settings.cfg, save.cfg,
   progress_test.cfg), never the real files, even if a test is killed.
