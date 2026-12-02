@@ -1052,6 +1052,7 @@ func _fire() -> void:
 	# Positional: quieter the further away the shooter is. A shot that passes
 	# close to the player (and misses) whizzes past.
 	_play_3d(SOLDIER_SHOT, from, 1.0)
+	get_tree().call_group(&"minimap", &"on_enemy_shot", from, false, self)  # ui/minimap.gd
 	if hit.is_empty() or hit.collider != _player:
 		var head := _player.global_position + Vector3.UP * 1.3
 		var near := Geometry3D.get_closest_point_to_segment(head, from, end)

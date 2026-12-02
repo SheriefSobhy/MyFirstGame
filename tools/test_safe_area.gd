@@ -79,7 +79,8 @@ func _check_layout(what: String) -> void:
 	# Minimap corners stay free.
 	var busy: Array = []
 	for c: Control in els:
-		if c == touch or not c.is_visible_in_tree():
+		# The minimap itself, and an open menu (it covers the HUD), don't count.
+		if c == touch or c == hud.minimap or not c.is_visible_in_tree() or hud.settings_menu.is_ancestor_of(c):
 			continue
 		for right in [false, true]:
 			if c.get_global_rect().intersects(SA.minimap_rect(right)):

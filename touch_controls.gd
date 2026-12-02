@@ -34,13 +34,17 @@ const COLOR_LINE := Color(1, 1, 1, 0.6)
 const COLOR_HIGHLIGHT := Color(1, 0.8, 0.3)    # tutorial pointer, editor selection
 
 # Buttons: position is an offset from the bottom-right corner of the screen.
+# The column under the pause button is the minimap's (ui/minimap_config.gd:
+# up to 200 wide, 16 in from the right, down to 304 from the top): nothing
+# right of x = -222 may reach above the shoot button, even with a 5% HUD
+# edge margin (test_minimap).
 const BUTTONS := {
 	"shoot": {"offset": Vector2(-150, -190), "radius": 75.0, "label": "SHOOT"},
 	"jump": {"offset": Vector2(-310, -120), "radius": 55.0, "label": "JUMP"},
-	"reload": {"offset": Vector2(-120, -370), "radius": 50.0, "label": "RELOAD"},
+	"reload": {"offset": Vector2(-415, -205), "radius": 50.0, "label": "RELOAD"},
 	"switch": {"offset": Vector2(-300, -280), "radius": 48.0, "label": "SWITCH"},
 	"aim": {"offset": Vector2(-270, -440), "radius": 48.0, "label": "AIM"},
-	"grenade": {"offset": Vector2(-110, -505), "radius": 50.0, "label": "GRENADE"},
+	"grenade": {"offset": Vector2(-290, -550), "radius": 50.0, "label": "GRENADE"},
 	# Third person only: the camera goes over the other shoulder.
 	"shoulder": {"offset": Vector2(-430, -330), "radius": 34.0, "label": "SWAP"},
 }

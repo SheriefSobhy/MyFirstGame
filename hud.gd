@@ -27,6 +27,9 @@ const CROSS_GAP := 4.0
 const CROSS_LENGTH := 7.0
 const CROSS_WIDTH := 1.6
 const ShopMenu := preload("res://ui/shop_menu.gd")
+const Minimap := preload("res://ui/minimap.gd")
+const FullMap := preload("res://ui/full_map.gd")
+const MinimapCfg := preload("res://ui/minimap_config.gd")
 const ReviveScreen := preload("res://ui/revive_screen.gd")
 const Economy := preload("res://economy.gd")
 const Progression := preload("res://progression_config.gd")
@@ -79,6 +82,10 @@ var _attachments_from_pause := false
 var feedback: CombatFeedback
 ## The between-waves shop (ui/shop_menu.gd); main.gd sets its economy and player.
 var shop: ShopMenu
+## The minimap under the pause button and the full map it opens (main.gd
+## calls setup_minimap(); hidden on maps without a picture).
+var minimap: Minimap
+var full_map: FullMap
 ## "Watch ad to revive" when the player dies (ui/revive_screen.gd).
 var revive_screen: ReviveScreen
 var _touch_was_visible := false
@@ -146,6 +153,31 @@ func _ready() -> void:
 	# Touches on the pause button shouldn't also turn the view.
 	touch_controls.blockers.append(pause_button)
 	_build_attachment_panel()
+	_build_minimap()
+
+
+func _build_minimap() -> void:
+	minimap = Minimap.new()
+	add_child(minimap)
+	move_child(minimap, pause_button.get_index())
+	full_map = FullMap.new()
+	full_map.minimap = minimap
+	add_child(full_map)
+	move_child(full_map, pause_menu.get_index())
+	minimap.tapped.connect(full_map.open)
+	# Touches on the minimap / full map are for them, not for looking round.
+	touch_controls.blockers.append(minimap)
+	touch_controls.blockers.append(full_map)
+
+
+## The minimap for this map (maps.gd base id); the Training Arena has none.
+func setup_minimap(map_id: String, player: Node3D, scene: Node) -> void:
+	minimap.setup(map_id, player, scene)
+
+
+func toggle_full_map() -> void:
+	if minimap.visible and not is_game_over and not get_tree().paused:
+		full_map.toggle()
 
 
 func _build_attachment_panel() -> void:
@@ -222,7 +254,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			open_shop()
 		get_viewport().set_input_as_handled()
 		return
+	# M: the full map (the game keeps running).
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_M:
+		toggle_full_map()
+		get_viewport().set_input_as_handled()
+		return
 	if not event.is_action_pressed("release_mouse"):
+		return
+	if full_map.visible:
+		full_map.close()
+		get_viewport().set_input_as_handled()
 		return
 	if shop.visible:
 		close_shop()
@@ -245,6 +286,7 @@ func _notification(what: int) -> void:
 func pause() -> void:
 	if is_game_over or get_tree().paused or shop.visible or revive_screen.visible:
 		return
+	full_map.close()
 	get_tree().paused = true
 	touch_controls.reset()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -274,6 +316,7 @@ func is_paused() -> bool:
 ## The player died with a revive left: "Watch ad to revive" / "No thanks"
 ## (main.gd pauses the game meanwhile).
 func offer_revive() -> void:
+	full_map.close()
 	touch_controls.reset()
 	_touch_was_visible = touch_controls.visible
 	touch_controls.visible = false
@@ -392,7 +435,8 @@ func _build_progress_hud() -> void:
 	_toast_box.anchor_right = 1.0
 	_toast_box.offset_left = -470
 	_toast_box.offset_right = -16
-	_toast_box.offset_top = LEFT_X
+	# Under the minimap at its largest.
+	_toast_box.offset_top = MinimapCfg.TOP + MinimapCfg.SIZES.L + 12.0
 	_toast_box.add_theme_constant_override("separation", 8)
 	_toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_toast_box)
@@ -789,6 +833,8 @@ func show_game_over(waves: int, kills: int, score: int, best: int, new_best: boo
 	scope_overlay.visible = false
 	attachment_panel.visible = false
 	touch_controls.visible = false
+	minimap.visible = false
+	full_map.close()
 	aim_dot.visible = false
 	pause_button.visible = false
 	pause_menu.visible = false

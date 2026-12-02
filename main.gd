@@ -57,6 +57,7 @@ const AutoQuality := preload("res://auto_quality.gd")
 const DynamicResolution := preload("res://dynamic_resolution.gd")
 const Atmosphere := preload("res://atmosphere.gd")
 const Synth := preload("res://effects/synth_sounds.gd")
+const MapIds := preload("res://maps.gd")
 ## High on phones: the 3D scene at this share of the screen resolution (still
 ## well above Medium's 0.6) and cheaper soft shadows. Computers keep 1.0.
 const PHONE_HIGH_SCALE := 0.8
@@ -135,6 +136,8 @@ func _ready() -> void:
 	Music.play_game(music)
 
 	_connect_player_hud()
+	# Combat / mission scenes still have the map's own id here.
+	hud.setup_minimap(MapIds.base_id(map_id), player, self)
 	hud.retry_requested.connect(_on_retry)
 	hud.main_menu_requested.connect(_on_main_menu)
 	hud.revive_screen.revived.connect(_on_revived)

@@ -2649,6 +2649,7 @@ func _fire() -> void:
 	if is_instance_valid(alt_target) and alt_target.has_method("bullet_passed"):
 		alt_target.call("bullet_passed", from, end)  # the hostage ducks when bullets fly close
 	shots_fired += 1
+	get_tree().call_group(&"minimap", &"on_enemy_shot", _muzzle.global_position, false, self)  # ui/minimap.gd
 	if _tree:
 		_tree.set(P_FIRE, AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 	_launch_tracer(_muzzle.global_position, end)
