@@ -48,6 +48,8 @@ var left_handed := false     # touch controls mirrored: joystick right, buttons 
 var touch_opacity := 1.0     # touch buttons and joystick
 var hud_edge_margin := 0.0   # extra HUD margin on every edge (share of the screen, 0 .. SafeArea.MAX_EDGE_MARGIN): curved screen edges
 var debug_notch := "off"     # "off" / "left" / "right": a fake notch to test the safe area (PC, phones without one)
+var minimap_size := "M"      # "S" / "M" / "L" (ui/minimap_config.gd SIZES)
+var minimap_opacity := 0.8   # MIN_OPACITY .. 1
 ## "fpp" (first person) or "tpp" (third person over the shoulder, tps/).
 var camera_mode := "fpp"
 ## "new" (Pro Rifle Pack motion: anim/, tps_character / tactical_soldier new
@@ -191,6 +193,8 @@ func save_settings() -> void:
 	cfg.set_value("controls", "hud_edge_margin", hud_edge_margin)
 	cfg.set_value("controls", "touch_layout", touch_layout)
 	cfg.set_value("controls", "camera", camera_mode)
+	cfg.set_value("hud", "minimap_size", minimap_size)
+	cfg.set_value("hud", "minimap_opacity", minimap_opacity)
 	for key: String in tps_cam:
 		cfg.set_value("tps_camera_debug", key, tps_cam[key])
 	cfg.set_value("graphics", "quality", quality)
@@ -283,6 +287,11 @@ func _load() -> void:
 			touch_opacity = clampf(cfg.get_value("controls", "touch_opacity", touch_opacity), MIN_TOUCH_OPACITY, 1.0)
 			hud_edge_margin = clampf(float(cfg.get_value("controls", "hud_edge_margin", hud_edge_margin)), 0.0, 0.05)
 			touch_layout = _clean_layout(cfg.get_value("controls", "touch_layout", {}))
+			# Tests start with the default minimap (test_minimap reads the file back).
+			minimap_size = str(cfg.get_value("hud", "minimap_size", minimap_size))
+			if not minimap_size in ["S", "M", "L"]:
+				minimap_size = "M"
+			minimap_opacity = clampf(float(cfg.get_value("hud", "minimap_opacity", minimap_opacity)), 0.3, 1.0)
 			# Tests start in first person (test_tps switches on its own).
 			camera_mode = "tpp" if str(cfg.get_value("controls", "camera", "fpp")) == "tpp" else "fpp"
 			for key: String in TpsCfg.TUNING:

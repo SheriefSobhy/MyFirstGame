@@ -10,6 +10,10 @@ A first-person wave-survival shooter in Godot 4.7 (GDScript). Ships to the web
   effect working in Compatibility. Third-party assets are CC0, except the
   Mixamo characters/arms, the CC BY 4.0 Sketchfab guns and the CGTrader backpack (CREDITS.md). Raw art goes in `art_source/`
   (git-ignored: some FBX files are over 100 MB). Never commit raw FBX.
+- **Never launch the game in a window on the laptop** (no windowed tool
+  scripts, `--shots`, lab tools, editor runs of the game). Headless tests are
+  fine. Screenshots / visual checks are done on the A24: build + install the
+  APK, start it with adb, capture with `adb exec-out screencap -p > shot.png`.
 - Style: plain GDScript, `preload()` constants instead of `class_name`,
   UI mostly built in code, every balance number in a config script.
 
@@ -22,6 +26,7 @@ A first-person wave-survival shooter in Godot 4.7 (GDScript). Ships to the web
 | Player, weapons, upgrades, skins on the view models | `player.gd`, `weapon_stats.gd`, `weapon_view.gd`, `weapon_model.gd`, `fp_arms.gd`, `effects/casings.gd` (see "First-person weapons") |
 | Enemies | `enemy.gd`, `enemy_types.gd`, models in `assets/models/enemies/` (see "Enemy models") |
 | HUD, pause, Game Over, level-up popup, toasts | `hud.gd` / `hud.tscn`, `combat_feedback.gd`, `touch_controls.gd` |
+| **Minimap** (top right under pause; tap / M = full map, not paused) | config `ui/minimap_config.gd`, `ui/minimap.gd`, `ui/full_map.gd`, pictures `ui/minimap/<map>.webp` + `map_bounds.gd` from `tools/make_minimaps.gd` (needs a renderer = a window: ask before re-running it, see the rule above). No enemy radar: only gunshots (`_fire` -> group `minimap` `on_enemy_shot`), footsteps (moving, not crouched, 15 m), enemy grenades, the mission objective. Settings: size S/M/L, opacity ([hud] in settings.cfg). Test `test_minimap` |
 | Weapon slot panel (bottom centre) + gun icons | `ui/weapon_panel.gd`; icons `ui/weapon_icons/` from `tools/make_weapon_icons.gd` (re-run after changing a gun model) |
 | First-match tutorial | `tutorial.gd` (added to the HUD by `main.gd`) |
 | Revive ("Watch ad to revive", placeholder ad) | `ui/revive_screen.gd`, `main.gd` `_on_player_died` |

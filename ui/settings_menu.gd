@@ -23,8 +23,12 @@ var tutorial_button: Button
 var margin_slider: HSlider
 var margin_value: Label
 var notch_button: Button
+var minimap_size_buttons: Array[Button] = []   # S, M, L
+var minimap_opacity_slider: HSlider
+var minimap_opacity_value: Label
 
 const SafeAreaCfg := preload("res://safe_area.gd")
+const MinimapCfg := preload("res://ui/minimap_config.gd")
 const QUALITY_HINTS := [
 	"No shadows, no fog, half resolution. Fastest.",
 	"Hard shadows, fog, reduced resolution.",
@@ -208,6 +212,47 @@ func _build_extra_rows() -> void:
 	box.add_child(margin_row)
 	box.move_child(margin_row, controls_row.get_index() + 1)
 
+	# Minimap: size S / M / L and opacity.
+	var map_row := HBoxContainer.new()
+	map_row.name = "MinimapRow"
+	map_row.add_theme_constant_override("separation", 14)
+	var map_label := Label.new()
+	map_label.text = "Minimap"
+	map_label.custom_minimum_size = Vector2(150, 0)
+	map_row.add_child(map_label)
+	var size_group := ButtonGroup.new()
+	for s: String in MinimapCfg.SIZE_NAMES:
+		var b := Button.new()
+		b.name = "Minimap" + s
+		b.text = s
+		b.toggle_mode = true
+		b.button_group = size_group
+		b.custom_minimum_size = Vector2(70, 56)
+		b.tooltip_text = "Minimap size"
+		b.pressed.connect(func() -> void: Settings.set_value("minimap_size", s))
+		map_row.add_child(b)
+		minimap_size_buttons.append(b)
+	var op_label := Label.new()
+	op_label.text = "Opacity"
+	map_row.add_child(op_label)
+	minimap_opacity_slider = HSlider.new()
+	minimap_opacity_slider.name = "MinimapOpacity"
+	minimap_opacity_slider.min_value = MinimapCfg.MIN_OPACITY * 100.0
+	minimap_opacity_slider.max_value = 100.0
+	minimap_opacity_slider.step = 5.0
+	minimap_opacity_slider.custom_minimum_size = Vector2(0, 44)
+	minimap_opacity_slider.size_flags_horizontal = SIZE_EXPAND_FILL
+	minimap_opacity_slider.size_flags_vertical = SIZE_SHRINK_CENTER
+	minimap_opacity_slider.value_changed.connect(func(v: float) -> void:
+		Settings.set_value("minimap_opacity", v / 100.0)
+		minimap_opacity_value.text = "%d%%" % roundi(v))
+	map_row.add_child(minimap_opacity_slider)
+	minimap_opacity_value = Label.new()
+	minimap_opacity_value.custom_minimum_size = Vector2(60, 0)
+	map_row.add_child(minimap_opacity_value)
+	box.add_child(map_row)
+	box.move_child(map_row, margin_row.get_index() + 1)
+
 	# A debug option under the others: only shown with "Debug: all weapons & attachments" on.
 	tuning_button = Button.new()
 	tuning_button.name = "DebugCameraTuning"
@@ -342,6 +387,10 @@ func _refresh() -> void:
 	left_handed_button.set_pressed_no_signal(Settings.left_handed)
 	margin_slider.set_value_no_signal(Settings.hud_edge_margin * 100.0)
 	margin_value.text = "%d%%" % roundi(margin_slider.value)
+	for i in minimap_size_buttons.size():
+		minimap_size_buttons[i].set_pressed_no_signal(MinimapCfg.SIZE_NAMES[i] == Settings.minimap_size)
+	minimap_opacity_slider.set_value_no_signal(Settings.minimap_opacity * 100.0)
+	minimap_opacity_value.text = "%d%%" % roundi(Settings.minimap_opacity * 100.0)
 	_refresh_notch_button()
 	camera_buttons[0].set_pressed_no_signal(Settings.camera_mode != "tpp")
 	camera_buttons[1].set_pressed_no_signal(Settings.camera_mode == "tpp")

@@ -27,10 +27,12 @@ signal changed
 const MAX_EDGE_MARGIN := 0.05       # of the screen: Settings.hud_edge_margin
 const SIM_SIDE := 0.06              # fake notch side, share of the width
 const SIM_BOTTOM := 0.03            # fake gesture bar, share of the height
-## Room kept free in the top corners for a minimap (viewport units).
+## Room kept free in the top-left corner (viewport units). The minimap itself
+## is top right, under the pause button (ui/minimap_config.gd).
 const MINIMAP_SIZE := 190.0
 const MINIMAP_GAP := 16.0
 const PAUSE_BUTTON_SPACE := 106.0   # the pause / train button in the top right
+const MinimapCfg := preload("res://ui/minimap_config.gd")
 
 ## Left, top, right, bottom (viewport units), the slider included.
 var insets := Vector4.ZERO
@@ -58,14 +60,15 @@ func rect() -> Rect2:
 	return Rect2(insets.x, insets.y, maxf(vp.x - insets.x - insets.z, 1.0), maxf(vp.y - insets.y - insets.w, 1.0))
 
 
-## Where a minimap may go: the top-left corner (right = false), or the top
-## right beside the pause button (right = true). Inside the safe area.
+## right = true: the minimap (top right, under the pause button, at the
+## Settings size). right = false: the top-left corner kept free. Inside the
+## safe area.
 func minimap_rect(right: bool) -> Rect2:
 	var r := rect()
-	var s := Vector2(MINIMAP_SIZE, MINIMAP_SIZE)
 	if right:
-		return Rect2(Vector2(r.end.x - PAUSE_BUTTON_SPACE - MINIMAP_GAP - s.x, r.position.y + MINIMAP_GAP), s)
-	return Rect2(r.position + Vector2(MINIMAP_GAP, MINIMAP_GAP), s)
+		var side := MinimapCfg.size_px(Settings.minimap_size)
+		return Rect2(Vector2(r.end.x - MinimapCfg.RIGHT - side, r.position.y + MinimapCfg.TOP), Vector2(side, side))
+	return Rect2(r.position + Vector2(MINIMAP_GAP, MINIMAP_GAP), Vector2(MINIMAP_SIZE, MINIMAP_SIZE))
 
 
 func _viewport_size() -> Vector2:
